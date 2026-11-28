@@ -203,7 +203,7 @@ services.teams-live.settings.github = {
   private repositories included.
 - Read only: no approving or merging. A row opens the same detail panel as a
   merge request (description, approvals, checks, changed files); its Approve
-  button is greyed out and says why.
+  button is greyed out, and the panel says why.
 - `orgs`, `repos` and each value can be `{ _secret = path; }` references.
 
 ### Connector alerts

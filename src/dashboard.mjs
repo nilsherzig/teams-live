@@ -381,7 +381,7 @@ function blockedApproveButton(reason) {
 
 /**
  * The approval control of a listed row: `button` (Approve, greyed out when it cannot be done here, or '') and
- * `warning`, the reason in words (a tooltip does not exist on a phone).
+ * `warning`, the reason in words for the detail panel.
  */
 export function approveControl(mr, username) {
   const reason = approveBlockedReason(mr, username);
@@ -425,7 +425,8 @@ function mrRow(mr, { username, host, avatars, now, merge }) {
   const state = required > 0 ? mr.approved || given >= required : given > 0;
   const badgeLabel = `${state ? 'Approved' : required > 0 ? `${given} of ${required} approvals` : 'Not approved yet'}${names.length ? ` (by ${names.join(', ')})` : ''}`;
   const badge = img(approvalBadge({ approved: state, approvalsGiven: given, approvalsRequired: required }), badgeLabel, 18, 'appr-badge');
-  const { button, warning } = approveControl(mr, username);
+  // A row only greys the button out (the reason is its tooltip); the detail panel says it in words.
+  const { button } = approveControl(mr, username);
   const action = button + (github ? '' : mergeButton(mr, { merge }));
   // The title opens the detail panel (the row's click); the small icon next to it goes straight to GitLab.
   const open = url ? `<a class="mr-ext" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" title="Open in ${noun}" aria-label="Open ${escapeHtml(key)} in ${noun}">${ICONS.ext}</a>` : '';
@@ -440,7 +441,7 @@ function mrRow(mr, { username, host, avatars, now, merge }) {
   return (
     attrs +
     `${avatarImg(mr.author.name, avatars)}` +
-    `<div class="mrmain"><span class="t">${title}</span><span class="m">${(mr.issues || []).map((k) => `<button type="button" class="tchip" data-issue="${escapeHtml(k)}" title="Preview ${escapeHtml(k)}">${ICONS.ticket}${escapeHtml(k)}</button>`).join('')}${github ? GITHUB_BADGE : ''}<span>${ref}</span><span>· ${personRef(mr.author.name, avatars, { avatar: false })}</span><span>· ${escapeHtml(ago(mr.updatedAt, now))}</span></span>${warning}</div>` +
+    `<div class="mrmain"><span class="t">${title}</span><span class="m">${(mr.issues || []).map((k) => `<button type="button" class="tchip" data-issue="${escapeHtml(k)}" title="Preview ${escapeHtml(k)}">${ICONS.ticket}${escapeHtml(k)}</button>`).join('')}${github ? GITHUB_BADGE : ''}<span>${ref}</span><span>· ${personRef(mr.author.name, avatars, { avatar: false })}</span><span>· ${escapeHtml(ago(mr.updatedAt, now))}</span></span></div>` +
     `<div class="mrside">${pipelineIcon(mr.pipeline)}${badge}${action}</div>` +
     '</li>'
   );
@@ -1557,7 +1558,7 @@ export const DASHBOARD_CSS = [
   '.mrrow{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;gap:.7rem;align-items:center;padding:.65rem 1rem;border-top:1px solid var(--line);transition:background .15s;animation:tl-rise .3s var(--ease) both}.mrrow:first-child{border-top:0}.mrrow:hover{background:var(--subtle)}',
   '.mrrow .av{margin:0;width:28px;height:28px}.mrmain{min-width:0}.mrmain .t{display:flex;align-items:center;gap:.35rem;font-weight:600;min-width:0}.mrmain .t .tt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.mrmain .t .pill{flex:none}.mr-ext{flex:none;display:grid;place-items:center;width:20px;height:20px;border-radius:4px;color:var(--muted);opacity:.55;transition:opacity .15s,background .15s,color .15s}.mr-ext .di{width:13px;height:13px}.mrrow:hover .mr-ext,.mr-ext:focus-visible{opacity:1}.mr-ext:hover{background:var(--subtle);color:var(--accent);text-decoration:none}.mrmain .m{font-size:.8rem;color:var(--muted);display:flex;flex-wrap:wrap;gap:.1rem .4rem}',
   '.muted-link{color:var(--muted)}.mrside{display:flex;gap:.6rem;align-items:center}',
-  '.forge{display:inline-flex;align-items:center;align-self:center;margin-right:.25rem}.appr-off{display:inline-flex;cursor:not-allowed}.appr-line .appr-off{margin-left:auto}.appr-line .appr-why{flex-basis:100%}.appr-off .btn{opacity:.5;pointer-events:none}.appr-why{display:block;margin-top:.15rem;font-size:.75rem;color:var(--muted)}',
+  '.forge{display:inline-flex;align-items:center;align-self:center;margin-right:.25rem}.appr-off{display:inline-flex;cursor:not-allowed}.appr-line .appr-off{margin-left:auto}.appr-line .appr-why{flex-basis:100%}.appr-off .btn{opacity:.5;pointer-events:none}.appr-why{display:block;font-size:.75rem;color:var(--muted)}',
   '.dot{width:20px;height:20px;border-radius:50%;display:grid;place-items:center}.dot .di{width:12px;height:12px;stroke-width:2.6}.dot-ok{background:var(--ok-bg);color:var(--ok)}.dot-bad{background:var(--closed-bg);color:var(--closed)}.dot-run{background:var(--run-bg);color:var(--run)}.dot-idle{background:var(--draft-bg);color:var(--draft)}',
   '.ci-ic{display:block;flex:none}.ci-none{width:16px;height:16px;border-radius:50%;border:1.5px dashed var(--line-strong);flex:none}.appr-badge{display:block;flex:none;height:18px;width:auto}.side [hidden]{display:none!important}',
   '.hdlist{list-style:none;margin:0;padding:0}.hd{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.7rem;align-items:center;padding:.6rem 1rem;border-top:1px solid var(--line);cursor:pointer;transition:background .15s}.hd:first-child{border-top:0}.hd:hover{background:var(--subtle)}.hd:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}.hdmain{min-width:0}.hdmain .sum{display:block;font-size:.86rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hdmain small{display:flex;flex-wrap:wrap;gap:.1rem .4rem;align-items:center;color:var(--muted);font-size:.8rem}.hdmain .key{font-family:var(--mono)}.hdlist .none{padding:.6rem 1rem;color:var(--muted);font-size:.8rem;border-top:1px solid var(--line)}',

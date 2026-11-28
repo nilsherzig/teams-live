@@ -102,7 +102,9 @@ test('rows that cannot be approved here get a greyed-out button and the reason',
   const pr = normalizePullRequest(node());
   const github = mrsSection({ items: [pr] }, ctx);
   assert.match(github, /<button[^>]*disabled[^>]*>.*Approve<\/button>/);
-  assert.match(github, /class="appr-why">⚠️ The dashboard has read-only access to GitHub/);
+  assert.match(github, /title="The dashboard has read-only access to GitHub/);
+  assert.doesNotMatch(github, /appr-why/, 'the words are left to the detail panel');
+  assert.match(approveControl(pr, 'bob').warning, /class="appr-why">⚠️ The dashboard has read-only access to GitHub/);
   const gitlab = { ...pr, provider: undefined, author: { username: 'alice', name: 'Alice Example' }, canApprove: false };
   assert.match(approveControl(gitlab, 'bob').warning, /GitLab does not allow you/);
   // Nothing to give: no button and no warning.
