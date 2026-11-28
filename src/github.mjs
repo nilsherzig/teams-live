@@ -31,6 +31,23 @@ const QUERY = `query($q: String!, $after: String) {
   }
 }`;
 
+// One pull request for the detail panel: what the list reads, its description and every check of the head commit.
+const DETAIL_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      number title url isDraft state body createdAt updatedAt headRefName baseRefName headRefOid mergeable mergeStateStatus reviewDecision
+      repository { nameWithOwner }
+      author { __typename login ... on User { name } }
+      latestOpinionatedReviews(first: 50) { nodes { state author { login ... on User { name } } } }
+      commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes {
+        __typename
+        ... on CheckRun { name status conclusion checkSuite { workflowRun { workflow { name } } } }
+        ... on StatusContext { context state }
+      } } } } } }
+    }
+  }
+}`;
+
 const lower = (value) => String(value ?? '').toLowerCase();
 
 // The check rollup of the head commit as a GitLab pipeline status, which the lists already draw.
@@ -100,6 +117,67 @@ export function normalizePullRequest(n, users = new Map()) {
   };
 }
 
+const CHECK_STATES = {
+  success: 'success', failure: 'failed', timed_out: 'failed', startup_failure: 'failed', error: 'failed',
+  cancelled: 'canceled', skipped: 'skipped', neutral: 'skipped', stale: 'skipped', action_required: 'manual',
+  queued: 'pending', waiting: 'pending', requested: 'pending', pending: 'pending', expected: 'pending', in_progress: 'running',
+};
+
+/**
+ * A pull request in the shapes the merge request panel reads from GitLab's REST API: `{mr, approvals, jobs,
+ * diffs}`. The checks are the jobs, grouped by workflow; commit statuses form a group of their own.
+ */
+export function toDetail(node, files) {
+  const pr = normalizePullRequest(node);
+  const url = pr.url;
+  const jobs = (node.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes || []).map((c) =>
+    c.__typename === 'StatusContext'
+      ? { stage: 'statuses', name: c.context, status: CHECK_STATES[lower(c.state)] || 'created' }
+      : {
+        stage: c.checkSuite?.workflowRun?.workflow?.name || 'checks',
+        name: c.name,
+        status: CHECK_STATES[lower(c.status === 'COMPLETED' ? c.conclusion : c.status)] || 'created',
+      },
+  );
+  return {
+    mr: {
+      iid: pr.iid,
+      title: pr.title,
+      web_url: url,
+      references: { full: `${pr.project}#${pr.iid}` },
+      state: { OPEN: 'opened', MERGED: 'merged', CLOSED: 'closed' }[node.state] || '',
+      draft: pr.draft,
+      source_branch: pr.source,
+      target_branch: pr.target,
+      sha: pr.sha,
+      author: pr.author,
+      detailed_merge_status: pr.mergeStatus,
+      description: String(node.body || ''),
+      created_at: node.createdAt || '',
+      updated_at: node.updatedAt || '',
+      head_pipeline: pr.pipeline ? { status: pr.pipeline, web_url: `${url}/checks` } : null,
+    },
+    approvals: {
+      approved: pr.approved,
+      approvals_required: pr.required ?? 0,
+      approved_by: pr.approvedBy.map((u) => ({ user: { name: u.name } })),
+    },
+    jobs,
+    diffs: files
+      ? files.map((f) => ({
+        old_path: f.previous_filename || f.filename,
+        new_path: f.filename,
+        new_file: f.status === 'added',
+        deleted_file: f.status === 'removed',
+        renamed_file: f.status === 'renamed',
+        // GitHub leaves the patch out for binary and very large files.
+        diff: f.patch || '',
+        too_large: !f.patch && f.changes > 0,
+      }))
+      : null,
+  };
+}
+
 /** A pull request as `/mrs` reads a GitLab merge request. */
 export function toListMr(pr) {
   return {
@@ -138,17 +216,40 @@ export class GitHubClient {
   }
 
   async search(q, after) {
-    const response = await fetch(this.apiUrl, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json', 'User-Agent': 'teams-live' },
-      body: JSON.stringify({ query: QUERY, variables: { q, after } }),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    if (!response.ok) throw new Error(`GitHub returned HTTP ${response.status}`);
-    const answer = await response.json();
+    const answer = await this.graphql(QUERY, { q, after });
     // Partial errors (a team the token may not read) still carry the pull requests.
     if (!answer?.data?.search) throw new Error(`GitHub could not list the pull requests: ${answer?.errors?.[0]?.message || 'no data'}`);
     return answer.data.search;
+  }
+
+  /** One pull request for the detail panel (see toDetail). Without its files when only those cannot be read. */
+  async getPullRequest(project, number) {
+    const [owner, name] = String(project).split('/');
+    const rest = `${this.apiUrl.replace(/\/graphql$/, '')}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/pulls/${Number(number)}/files?per_page=100`;
+    const [answer, files] = await Promise.all([
+      this.graphql(DETAIL_QUERY, { owner, name, number: Number(number) }),
+      fetch(rest, { headers: this.headers(), signal: AbortSignal.timeout(TIMEOUT_MS) })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+    ]);
+    const node = answer?.data?.repository?.pullRequest;
+    if (!node) throw new Error(`GitHub could not read the pull request: ${answer?.errors?.[0]?.message || 'no data'}`);
+    return toDetail(node, Array.isArray(files) ? files : null);
+  }
+
+  headers() {
+    return { Authorization: `Bearer ${this.token}`, 'User-Agent': 'teams-live' };
+  }
+
+  async graphql(query, variables) {
+    const response = await fetch(this.apiUrl, {
+      method: 'POST',
+      headers: { ...this.headers(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, variables }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!response.ok) throw new Error(`GitHub returned HTTP ${response.status}`);
+    return response.json();
   }
 
   async fetchAll() {

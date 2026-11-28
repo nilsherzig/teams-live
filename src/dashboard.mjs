@@ -199,7 +199,7 @@ function diffRows(lines) {
  * The file diffs of a merge request: a file selector on top (with the totals, previous and next) and the diff of
  * the selected file below it. Everything escaped; '' when GitLab gave no diffs.
  */
-export function diffsSection(diffs, url) {
+export function diffsSection(diffs, url, { forge = 'GitLab', filesPath = '/diffs' } = {}) {
   if (!Array.isArray(diffs)) return '';
   if (!diffs.length) return '<h3 class="dsub">Changes</h3><p class="note">No changes.</p>';
   let budget = MAX_DIFF_LINES;
@@ -218,9 +218,9 @@ export function diffsSection(diffs, url) {
     delAll += del;
     const tag = f.new_file ? 'added' : f.deleted_file ? 'deleted' : f.renamed_file ? 'renamed' : '';
     let body;
-    if (f.too_large || f.collapsed || (!f.diff && !f.new_file && !f.deleted_file)) body = '<p class="note dnote">This diff is too large or binary. See it in GitLab.</p>';
+    if (f.too_large || f.collapsed || (!f.diff && !f.new_file && !f.deleted_file)) body = `<p class="note dnote">This diff is too large or binary. See it in ${forge}.</p>`;
     else if (!f.diff) body = '<p class="note dnote">Empty file.</p>';
-    else if (lines.length > MAX_DIFF_LINES_PER_FILE || lines.length > budget) body = '<p class="note dnote">Too long to show here. See it in GitLab.</p>';
+    else if (lines.length > MAX_DIFF_LINES_PER_FILE || lines.length > budget) body = `<p class="note dnote">Too long to show here. See it in ${forge}.</p>`;
     else {
       budget -= lines.length;
       body = `<div class="diff-scroll"><table class="diff"><tbody>${diffRows(lines)}</tbody></table></div>`;
@@ -240,7 +240,7 @@ export function diffsSection(diffs, url) {
   const panes = files
     .map((f, i) => `<div class="dpane" data-diff-pane="${i}"${i ? ' hidden' : ''}><div class="dpath"><span class="dpname">${escapeHtml(f.path)}</span>${f.tag ? `<span class="dtag">${f.tag}</span>` : ''}<span class="dstat"><span class="dadd">+${f.add}</span><span class="ddel">−${f.del}</span></span></div>${f.body}</div>`)
     .join('');
-  const more = diffs.length > MAX_DIFF_FILES ? `<p class="note">${diffs.length - MAX_DIFF_FILES} more file(s)${url ? ` in <a href="${escapeHtml(url)}/diffs" target="_blank" rel="noopener noreferrer">GitLab</a>` : ''}.</p>` : '';
+  const more = diffs.length > MAX_DIFF_FILES ? `<p class="note">${diffs.length - MAX_DIFF_FILES} more file(s)${url ? ` in <a href="${escapeHtml(url)}${filesPath}" target="_blank" rel="noopener noreferrer">${forge}</a>` : ''}.</p>` : '';
   const head = `<h3 class="dsub">Changes <span class="dsum">${diffs.length} file${diffs.length === 1 ? '' : 's'} · <span class="dadd">+${addAll}</span> <span class="ddel">−${delAll}</span></span></h3>`;
   return `${head}<div class="diffs" data-diffs><div class="dbar">${select}${picker}${nav}</div>${panes}</div>${more}`;
 }
@@ -429,16 +429,14 @@ function mrRow(mr, { username, host, avatars, now, merge }) {
   const action = button + (github ? '' : mergeButton(mr, { merge }));
   // The title opens the detail panel (the row's click); the small icon next to it goes straight to GitLab.
   const open = url ? `<a class="mr-ext" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" title="Open in ${noun}" aria-label="Open ${escapeHtml(key)} in ${noun}">${ICONS.ext}</a>` : '';
-  // A pull request has no detail panel: its title goes to GitHub.
-  const text = github && url ? `<a class="tt" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(mr.title)}</a>` : `<span class="tt">${escapeHtml(mr.title)}</span>`;
-  const title = `${mr.draft ? '<span class="pill pill-draft">Draft</span>' : ''}${text}${open}`;
+  const title = `${mr.draft ? '<span class="pill pill-draft">Draft</span>' : ''}<span class="tt">${escapeHtml(mr.title)}</span>${open}`;
   const number = `${github ? '#' : '!'}${escapeHtml(mr.iid)}`;
   const ref = projectUrl ? `<a class="muted-link" href="${escapeHtml(projectUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(mr.project)}</a>${number}` : `${escapeHtml(mr.project)}${number}`;
-  const attrs = github
-    ? `<li class="mrrow mrrow-github" data-f="${filters.join(' ')}" data-key="${escapeHtml(key)}">` +
-      '<span class="mrsel"></span>'
-    : `<li class="mrrow" data-f="${filters.join(' ')}" data-key="${escapeHtml(key)}" data-mr="${escapeHtml(key)}" tabindex="0" aria-label="${escapeHtml(`Details of ${key}: ${mr.title}`)}">` +
-      `<label class="mrsel" title="Select (Shift+click: a range)"><input type="checkbox" data-sel="${escapeHtml(key)}" aria-label="${escapeHtml(`Select ${key}`)}"></label>`;
+  // Pull requests cannot be selected: the bulk actions are GitLab's.
+  const select = github
+    ? '<span class="mrsel"></span>'
+    : `<label class="mrsel" title="Select (Shift+click: a range)"><input type="checkbox" data-sel="${escapeHtml(key)}" aria-label="${escapeHtml(`Select ${key}`)}"></label>`;
+  const attrs = `<li class="mrrow${github ? ' mrrow-github' : ''}" data-f="${filters.join(' ')}" data-key="${escapeHtml(key)}" data-mr="${escapeHtml(key)}" tabindex="0" aria-label="${escapeHtml(`Details of ${key}: ${mr.title}`)}">${select}`;
   return (
     attrs +
     `${avatarImg(mr.author.name, avatars)}` +
@@ -981,12 +979,17 @@ export function markdownToHtml(src) {
 const MR_STATE = { opened: ['ok', 'Open'], merged: ['merged', 'Merged'], closed: ['bad', 'Closed'], locked: ['idle', 'Locked'] };
 const MERGE_TEXT = { mergeable: 'Ready to merge', not_approved: 'Approval required', ci_still_running: 'Pipeline running', ci_must_pass: 'Pipeline must succeed', conflict: 'Merge conflicts', need_rebase: 'Needs a rebase', draft_status: 'Draft', discussions_not_resolved: 'Unresolved threads', checking: 'Checking', not_open: 'Not open', blocked_status: 'Blocked by another merge request', requested_changes: 'Changes requested' };
 
-/** A merge request for the detail panel: `{title, html, url}`; `approve` is the row's Approve button, if any. */
-export function mrDetail({ mr, approvals, jobs, diffs }, ctx, approve = '') {
-  const host = ctx.host;
-  const url = safeLink(mr.web_url, host);
-  const project = mr.references?.full ? mr.references.full.replace(/!\d+$/, '') : String(mr.web_url || '').replace(/^https?:\/\/[^/]+\//, '').replace(/\/-\/merge_requests\/.*$/, '');
-  const projectUrl = safeLink(String(mr.web_url || '').replace(/\/-\/merge_requests\/.*$/, ''), host);
+/**
+ * A merge request, or with `github` a pull request in the same shape (see toDetail in github.mjs), for the detail
+ * panel: `{title, html, url}`; `approve` is the row's Approve button, if any.
+ */
+export function mrDetail({ mr, approvals, jobs, diffs }, ctx, approve = '', { github = false } = {}) {
+  const forge = github ? 'GitHub' : 'GitLab';
+  const link = (value) => (github ? webLink(value) : safeLink(value, ctx.host));
+  const tail = github ? /\/pull\/\d+.*$/ : /\/-\/merge_requests\/.*$/;
+  const url = link(mr.web_url);
+  const project = mr.references?.full ? mr.references.full.replace(/[!#]\d+$/, '') : String(mr.web_url || '').replace(/^https?:\/\/[^/]+\//, '').replace(tail, '');
+  const projectUrl = link(String(mr.web_url || '').replace(tail, ''));
   const draft = mr.draft || mr.work_in_progress;
   const [tone, stateText] = MR_STATE[mr.state] || ['idle', mr.state || 'Unknown'];
   const person = (u) => (u ? `<span class="who">${personRef(u.name || u.username, ctx.avatars)}</span>` : '');
@@ -997,10 +1000,10 @@ export function mrDetail({ mr, approvals, jobs, diffs }, ctx, approve = '') {
   const badge = img(approvalBadge({ approved: ok, approvalsGiven: given, approvalsRequired: required }), ok ? 'Approved' : `${given} of ${required} approvals`, 18, 'appr-badge');
   // Merge sits on the Approvals row next to Approve, read from this fresh answer (not the minute-old list).
   const sha = mr.sha || mr.diff_refs?.head_sha || '';
-  const merge = ctx.merge && mr.state === 'opened' && !draft && sha && mr.user?.can_merge !== false && String(mr.detailed_merge_status || '').toLowerCase() === 'mergeable' && project
+  const merge = !github && ctx.merge && mr.state === 'opened' && !draft && sha && mr.user?.can_merge !== false && String(mr.detailed_merge_status || '').toLowerCase() === 'mergeable' && project
     ? mergeButtonHtml(project, mr.iid, sha) : '';
   const pipe = mr.head_pipeline;
-  const pipeUrl = safeLink(pipe?.web_url, host);
+  const pipeUrl = link(pipe?.web_url);
   const stages = [];
   for (const j of jobs || []) {
     let st = stages.find((x) => x.name === j.stage);
@@ -1013,7 +1016,7 @@ export function mrDetail({ mr, approvals, jobs, diffs }, ctx, approve = '') {
     return ss.every((x) => x === 'success' || x === 'skipped') ? 'success' : ss[0] || 'created';
   };
   const pipeline = pipe?.status
-    ? `<span class="pipe-row"><span class="pipe">${img(ciStatusIcon(pipe.status), `Pipeline: ${ciStatusInfo(pipe.status).label}`, 16, 'ci-ic')}${pipeUrl ? `<a href="${escapeHtml(pipeUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(ciStatusInfo(pipe.status).label)} #${escapeHtml(pipe.id)}</a>` : escapeHtml(ciStatusInfo(pipe.status).label)}</span>` +
+    ? `<span class="pipe-row"><span class="pipe">${img(ciStatusIcon(pipe.status), `Pipeline: ${ciStatusInfo(pipe.status).label}`, 16, 'ci-ic')}${pipeUrl ? `<a href="${escapeHtml(pipeUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(ciStatusInfo(pipe.status).label)}${pipe.id ? ` #${escapeHtml(pipe.id)}` : ''}</a>` : escapeHtml(ciStatusInfo(pipe.status).label)}</span>` +
       (stages.length ? `<span class="stages">${stages.map((st) => `<span class="stage" title="${escapeHtml(`${st.name}: ${st.jobs.map((j) => `${j.name} (${j.status})`).join(', ')}`)}">${img(ciStatusIcon(stageStatus(st)), '', 14, 'ci-ic')}${escapeHtml(st.name)}</span>`).join('')}</span>` : '') +
       '</span>'
     : '<span class="note">No pipeline</span>';
@@ -1029,12 +1032,12 @@ export function mrDetail({ mr, approvals, jobs, diffs }, ctx, approve = '') {
       ['Approvals', `<span class="appr-line">${badge}${approvedBy.length ? `<span class="note">by ${approvedBy.map((u) => personRef(u.name || u.username, ctx.avatars, { avatar: false })).join(', ')}</span>` : ''}${approve}${merge}</span>`],
       ['Pipeline', pipeline],
       ['Created', escapeHtml(`${when(mr.created_at, ctx)}${mr.updated_at && mr.updated_at !== mr.created_at ? ` · updated ${ago(mr.updated_at, ctx.now)}` : ''}`)],
-      openRow(url, 'Open in GitLab', 'gitlab'),
+      openRow(url, `Open in ${forge}`, github ? '' : 'gitlab'),
     ]) +
     '</div>' +
     (mr.description && mr.description.trim() ? `<div class="dtext rich">${markdownToHtml(clip(mr.description, 20000))}</div>` : '<p class="note">No description.</p>') +
-    diffsSection(diffs, url);
-  return { title: mr.title || `Merge request !${mr.iid}`, html, url, urlLabel: 'Open in GitLab' };
+    diffsSection(diffs, url, github ? { forge, filesPath: '/files' } : {});
+  return { title: mr.title || `${github ? 'Pull request #' : 'Merge request !'}${mr.iid}`, html, url, urlLabel: `Open in ${forge}` };
 }
 
 /** A Jira ticket for the preview drawer: `{title, html}`, everything escaped, the link to Jira at the end. */
@@ -1341,16 +1344,14 @@ export function notifyEvents(data, ctx) {
   for (const mr of data.mrs.items || []) {
     const key = mrKey(mr);
     const filters = mrFilters(mr, ctx.username);
-    // A pull request has no panel to open: the notification leads to the list.
-    const target = mr.provider === 'github' ? {} : { o: ['mr', key] };
     const ref = `${key} · ${mr.title}`;
-    if (filters.includes('review')) events.push({ id: `review:${key}`, k: 'review', t: `Review requested by ${mr.author.name}`, b: ref, v: 'mrs', ...target });
+    if (filters.includes('review')) events.push({ id: `review:${key}`, k: 'review', t: `Review requested by ${mr.author.name}`, b: ref, v: 'mrs', o: ['mr', key] });
     if (!filters.includes('mine')) continue;
     for (const u of mr.approvedBy) {
-      if (u.username !== me) events.push({ id: `approved:${key}:${u.username}`, k: 'approved', t: `${u.name} approved your merge request`, b: ref, v: 'mrs', ...target });
+      if (u.username !== me) events.push({ id: `approved:${key}:${u.username}`, k: 'approved', t: `${u.name} approved your merge request`, b: ref, v: 'mrs', o: ['mr', key] });
     }
-    if (mr.mergeStatus === 'mergeable') events.push({ id: `ready:${key}`, k: 'ready', t: 'Ready to merge', b: ref, v: 'mrs', ...target });
-    if (mr.pipeline === 'failed') events.push({ id: `pipeline:${key}@${mr.sha}`, k: 'pipeline', t: 'Pipeline failed', b: ref, v: 'mrs', ...target });
+    if (mr.mergeStatus === 'mergeable') events.push({ id: `ready:${key}`, k: 'ready', t: 'Ready to merge', b: ref, v: 'mrs', o: ['mr', key] });
+    if (mr.pipeline === 'failed') events.push({ id: `pipeline:${key}@${mr.sha}`, k: 'pipeline', t: 'Pipeline failed', b: ref, v: 'mrs', o: ['mr', key] });
   }
   const name = lower(ctx.name);
   for (const [col] of SPRINT_COLUMNS) {
@@ -1556,7 +1557,7 @@ export const DASHBOARD_CSS = [
   '.mrrow{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;gap:.7rem;align-items:center;padding:.65rem 1rem;border-top:1px solid var(--line);transition:background .15s;animation:tl-rise .3s var(--ease) both}.mrrow:first-child{border-top:0}.mrrow:hover{background:var(--subtle)}',
   '.mrrow .av{margin:0;width:28px;height:28px}.mrmain{min-width:0}.mrmain .t{display:flex;align-items:center;gap:.35rem;font-weight:600;min-width:0}.mrmain .t .tt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.mrmain .t .pill{flex:none}.mr-ext{flex:none;display:grid;place-items:center;width:20px;height:20px;border-radius:4px;color:var(--muted);opacity:.55;transition:opacity .15s,background .15s,color .15s}.mr-ext .di{width:13px;height:13px}.mrrow:hover .mr-ext,.mr-ext:focus-visible{opacity:1}.mr-ext:hover{background:var(--subtle);color:var(--accent);text-decoration:none}.mrmain .m{font-size:.8rem;color:var(--muted);display:flex;flex-wrap:wrap;gap:.1rem .4rem}',
   '.muted-link{color:var(--muted)}.mrside{display:flex;gap:.6rem;align-items:center}',
-  '.forge{display:inline-flex;align-items:center;align-self:center;margin-right:.25rem}.appr-off{display:inline-flex;cursor:not-allowed}.appr-line .appr-off{margin-left:auto}.appr-line .appr-why{flex-basis:100%}.appr-off .btn{opacity:.5;pointer-events:none}.appr-why{display:block;margin-top:.15rem;font-size:.75rem;color:var(--muted)}.mrmain .t a.tt{color:inherit}',
+  '.forge{display:inline-flex;align-items:center;align-self:center;margin-right:.25rem}.appr-off{display:inline-flex;cursor:not-allowed}.appr-line .appr-off{margin-left:auto}.appr-line .appr-why{flex-basis:100%}.appr-off .btn{opacity:.5;pointer-events:none}.appr-why{display:block;margin-top:.15rem;font-size:.75rem;color:var(--muted)}',
   '.dot{width:20px;height:20px;border-radius:50%;display:grid;place-items:center}.dot .di{width:12px;height:12px;stroke-width:2.6}.dot-ok{background:var(--ok-bg);color:var(--ok)}.dot-bad{background:var(--closed-bg);color:var(--closed)}.dot-run{background:var(--run-bg);color:var(--run)}.dot-idle{background:var(--draft-bg);color:var(--draft)}',
   '.ci-ic{display:block;flex:none}.ci-none{width:16px;height:16px;border-radius:50%;border:1.5px dashed var(--line-strong);flex:none}.appr-badge{display:block;flex:none;height:18px;width:auto}.side [hidden]{display:none!important}',
   '.hdlist{list-style:none;margin:0;padding:0}.hd{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.7rem;align-items:center;padding:.6rem 1rem;border-top:1px solid var(--line);cursor:pointer;transition:background .15s}.hd:first-child{border-top:0}.hd:hover{background:var(--subtle)}.hd:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}.hdmain{min-width:0}.hdmain .sum{display:block;font-size:.86rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hdmain small{display:flex;flex-wrap:wrap;gap:.1rem .4rem;align-items:center;color:var(--muted);font-size:.8rem}.hdmain .key{font-family:var(--mono)}.hdlist .none{padding:.6rem 1rem;color:var(--muted);font-size:.8rem;border-top:1px solid var(--line)}',
@@ -1605,7 +1606,7 @@ export const DASHBOARD_CSS = [
   '.toast{pointer-events:auto;background:var(--bar);color:var(--bar-text);padding:.6rem .85rem;border-radius:8px;box-shadow:var(--shadow-lg);font-weight:500;max-width:min(360px,calc(100vw - 2rem));animation:tl-toast .4s var(--spring)}.toast.out{opacity:0;transform:translateX(24px);transition:opacity .3s,transform .3s}',
   '@keyframes tl-toast{from{opacity:0;transform:translateY(12px) scale(.96)}to{opacity:1;transform:none}}',
   // one section at a time when a section is picked; everything on the overview
-  '.box-st>header{padding:.55rem .95rem 0;border-bottom:0}.box-st>header h2{font-size:.82rem;font-weight:500;color:var(--muted)}.box-st .box-body{display:flex}.box-st .stat{flex:1;border:0;background:none;border-radius:0 0 8px 8px;padding:.2rem .95rem .75rem;animation:none}.box-st .stat:hover{transform:none;box-shadow:none;background:var(--subtle)}.dash[data-view=mrs] .box:not([data-sec=mrs]),.dash[data-view=sprint] .box:not([data-sec=sprint]),.dash[data-view=alerts] .box:not([data-sec=alerts]):not([data-sec=oncall]),.dash[data-view=meetings] .box:not([data-sec=meetings]):not([data-sec=leave]):not([data-sec=teamleave]){display:none}',
+  '.box-st>header{padding:.55rem .95rem 0;border-bottom:0}.box-st>header h2{font-size:.82rem;font-weight:500;color:var(--muted)}.box-st .box-body{display:flex}.box-st .stat{flex:1;border:0;background:none;border-radius:0 0 8px 8px;padding:.2rem .95rem .75rem;animation:none}.box-st .stat:hover{transform:none;box-shadow:none;background:var(--subtle)}.dash[data-view=mrs] .box:not([data-sec=mrs]),.dash[data-view=sprint] .box:not([data-sec=sprint]):not([data-sec=helpdesk]),.dash[data-view=alerts] .box:not([data-sec=alerts]):not([data-sec=oncall]),.dash[data-view=meetings] .box:not([data-sec=meetings]):not([data-sec=leave]):not([data-sec=teamleave]){display:none}',
   '',
   // the settings view: one card of rows with switches; it replaces the cards while it is open
   '.settings{display:none;max-width:46rem}.dash[data-view=settings] .settings{display:block}.dash[data-view=settings] .layout,.dash[data-view=settings] .editbar{display:none!important}.set-title{font-size:1.25rem;margin:0 0 1rem}.set-dlg{border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--text);padding:0;width:min(46rem,calc(100vw - 2rem));max-height:calc(100vh - 3rem);overflow:auto;box-shadow:var(--shadow-lg)}.set-dlg[open]{animation:tl-menu .18s var(--ease)}.set-dlg::backdrop{background:rgba(0,0,0,.5)}.set-dlg .settings{display:block!important;max-width:none;padding:1.1rem 1.25rem 1.25rem}.set-close{position:absolute;top:.7rem;right:.7rem}',
@@ -1764,18 +1765,18 @@ function abulk(action,ids){if(bulkBusy)return;ids=ids||avis().filter(function(x)
 d.addEventListener('click',function(e){var c=e.target.closest&&e.target.closest('[data-asel]');if(!c)return;var k=c.getAttribute('data-asel');if(e.shiftKey&&aselLast&&aselLast!==k){var keys=avis().map(function(x){return x.getAttribute('data-alert')}),a=keys.indexOf(aselLast),b=keys.indexOf(k);if(a>=0&&b>=0){var on=c.checked;keys.slice(Math.min(a,b),Math.max(a,b)+1).forEach(function(x){if(on)ASEL[x]=1;else delete ASEL[x]})}}aselLast=k},true);
 d.addEventListener('change',function(e){var c=e.target.closest&&e.target.closest('[data-asel]');if(!c)return;var k=c.getAttribute('data-asel');if(c.checked)ASEL[k]=1;else delete ASEL[k];aselUpdate()});
 var SEL={},bulkBusy=0;
-function selRows(){return arr(d.querySelectorAll('.mrlist .mrrow[data-mr]')).filter(function(r){return SEL[r.getAttribute('data-mr')]&&r.offsetParent!==null})}
-function selUpdate(){var present={};d.querySelectorAll('.mrrow[data-mr]').forEach(function(r){var k=r.getAttribute('data-mr'),c=r.querySelector('[data-sel]');present[k]=1;if(c)c.checked=!!SEL[k];r.classList.toggle('selected',!!SEL[k])});Object.keys(SEL).forEach(function(k){if(!present[k])delete SEL[k]});var rows=selRows(),ap=rows.filter(function(r){return r.querySelector('[data-approve]')}).length,mg=rows.filter(function(r){return r.querySelector('[data-merge]')}).length;d.querySelectorAll('[data-bulk]').forEach(function(bar){bar.hidden=!rows.length;bar.querySelector('[data-bulk-n]').textContent=rows.length+' selected';var a=bar.querySelector('[data-bulk-approve]'),m=bar.querySelector('[data-bulk-merge]');a.disabled=!ap||!!bulkBusy;a.querySelector('[data-bulk-c]').textContent=ap;m.disabled=!mg||!!bulkBusy;m.querySelector('[data-bulk-c]').textContent=mg})}
+function selRows(){return arr(d.querySelectorAll('.mrlist .mrrow[data-mr]:not(.mrrow-github)')).filter(function(r){return SEL[r.getAttribute('data-mr')]&&r.offsetParent!==null})}
+function selUpdate(){var present={};d.querySelectorAll('.mrrow[data-mr]:not(.mrrow-github)').forEach(function(r){var k=r.getAttribute('data-mr'),c=r.querySelector('[data-sel]');present[k]=1;if(c)c.checked=!!SEL[k];r.classList.toggle('selected',!!SEL[k])});Object.keys(SEL).forEach(function(k){if(!present[k])delete SEL[k]});var rows=selRows(),ap=rows.filter(function(r){return r.querySelector('[data-approve]')}).length,mg=rows.filter(function(r){return r.querySelector('[data-merge]')}).length;d.querySelectorAll('[data-bulk]').forEach(function(bar){bar.hidden=!rows.length;bar.querySelector('[data-bulk-n]').textContent=rows.length+' selected';var a=bar.querySelector('[data-bulk-approve]'),m=bar.querySelector('[data-bulk-merge]');a.disabled=!ap||!!bulkBusy;a.querySelector('[data-bulk-c]').textContent=ap;m.disabled=!mg||!!bulkBusy;m.querySelector('[data-bulk-c]').textContent=mg})}
 function bulk(kind){if(bulkBusy)return;var btns=selRows().map(function(r){return r.querySelector(kind==='merge'?'[data-merge]':'[data-approve]')}).filter(Boolean);if(!btns.length)return;if(kind==='merge'&&!window.confirm('Merge '+btns.length+' merge request'+(btns.length>1?'s':'')+' now, one after the other, as your GitLab account?'))return;bulkBusy=1;selUpdate();var ok=0,i=0;(function next(){if(i>=btns.length){bulkBusy=0;toast((kind==='merge'?'Merged ':'Approved ')+ok+' of '+btns.length+(ok<btns.length?': the rows say why not':'')+'.');SEL={};selUpdate();setTimeout(refresh,1500);return}var b=btns[i++];(kind==='merge'?merge:approve)(b,{quiet:true}).then(function(r){if(r)ok++;next()},function(){next()})})()}
 var selLast=null;
-d.addEventListener('click',function(e){var c=e.target.closest&&e.target.closest('[data-sel]');if(!c)return;var k=c.getAttribute('data-sel');if(e.shiftKey&&selLast&&selLast!==k){var keys=arr(d.querySelectorAll('.mrlist .mrrow[data-mr]')).filter(function(r){return r.offsetParent!==null}).map(function(r){return r.getAttribute('data-mr')}),a=keys.indexOf(selLast),b=keys.indexOf(k);if(a>=0&&b>=0){var on=c.checked;keys.slice(Math.min(a,b),Math.max(a,b)+1).forEach(function(x){if(on)SEL[x]=1;else delete SEL[x]})}}selLast=k},true);
+d.addEventListener('click',function(e){var c=e.target.closest&&e.target.closest('[data-sel]');if(!c)return;var k=c.getAttribute('data-sel');if(e.shiftKey&&selLast&&selLast!==k){var keys=arr(d.querySelectorAll('.mrlist .mrrow[data-mr]:not(.mrrow-github)')).filter(function(r){return r.offsetParent!==null}).map(function(r){return r.getAttribute('data-mr')}),a=keys.indexOf(selLast),b=keys.indexOf(k);if(a>=0&&b>=0){var on=c.checked;keys.slice(Math.min(a,b),Math.max(a,b)+1).forEach(function(x){if(on)SEL[x]=1;else delete SEL[x]})}}selLast=k},true);
 d.addEventListener('change',function(e){var c=e.target.closest&&e.target.closest('[data-sel]');if(!c)return;var k=c.getAttribute('data-sel');if(c.checked)SEL[k]=1;else delete SEL[k];selUpdate()});
 function redetail(ref){if(!dr||dr.hidden||!dkey||dkey[0]!=='mr'||dkey[1]!==ref)return;var n=dreq,body=dr.querySelector('[data-drawer-body]');dget('/mr?ref='+encodeURIComponent(ref),true).then(function(x){if(!x||n!==dreq||dr.hidden)return;var st=body.scrollTop;body.innerHTML=x.html||'';body.scrollTop=st}).catch(function(){})}
 function refresh(){if((document.hidden&&!(non()&&!npush))||busy)return;var rb=document.querySelector('[data-refresh]');if(rb)rb.classList.add('busy');fetch(B+'/data',{credentials:'same-origin',cache:'no-store'}).then(function(r){nc=!!r.headers.get('X-TL-From-Cache');net(!nc&&r.status<500);if(r.status===401){forget();var u=document.getElementById('dash-updated');if(u)u.textContent='Signed out';if(rb)rb.title='Signed out. Reload the page to sign in again.';return null}return r.ok?r.json():null}).then(function(x){if(!x||busy)return;if(x.events&&!nc)nupdate(x.events);var s=x.sections||{};for(var k in s){var e=document.querySelector('[data-sec-body="'+k+'"]');if(!e||e.innerHTML===s[k])continue;var old={};e.querySelectorAll('[data-key]').forEach(function(n){old[n.getAttribute('data-key')]=1});var had=Object.keys(old).length;e.classList.add('settled');e.innerHTML=s[k];if(k==='sprint'){smn();tselUpdate()}if(k==='mrs'){mrn();pfIdle();selUpdate()}else if(k==='alerts'||k==='oncall'||k==='leave'){pfIdle();if(k==='alerts')aselUpdate()}if(had)e.querySelectorAll('[data-key]').forEach(function(n){if(!old[n.getAttribute('data-key')])n.classList.add('tl-new')})}var c=x.counts||{};for(var n in c){document.querySelectorAll('[data-count="'+n+'"]').forEach(function(el){el.textContent=c[n];el.hidden=!c[n]})}if(x.csrf){csrf.value=x.csrf;document.querySelectorAll('[data-csrf]').forEach(function(i){i.value=x.csrf})}var u=document.getElementById('dash-updated');if(u&&x.updated){u.textContent=x.updated;if(rb)rb.title='Updated '+x.updated+', refreshes every minute. Click to refresh now.'}mark()}).catch(function(){net(false)}).then(function(){if(rb)rb.classList.remove('busy')})}
 var pal=document.querySelector('[data-palette]'),pin=pal&&pal.querySelector('[data-pal-in]'),plist=pal&&pal.querySelector('[data-pal-list]'),pall=[],pshow=[],psel=0,plast=null;
 function palItems(){var it=[];[['overview','Overview'],['mrs','Merge requests'],['sprint','Ticketing'],['alerts','Alerts'],['meetings','Calendar'],['settings','Settings']].forEach(function(v){it.push({g:'Go to',i:v[0],t:v[1],run:function(){view(v[0])}})});
 it.push({g:'Actions',i:'refresh',t:'Refresh now',run:function(){refresh()}});it.push({g:'Actions',i:'bell',t:(non()?'Turn off':'Turn on')+' desktop notifications',run:function(){nmaster(!non())}});it.push({g:'Actions',i:'edit',t:editing()?'Finish customizing the layout':'Customize the layout',run:function(){setEdit(!editing())}});it.push({g:'Actions',i:'collapse',t:(d.classList.contains('collapsed')?'Expand':'Collapse')+' the sidebar',run:function(){collapse(!d.classList.contains('collapsed'))}});it.push({g:'Actions',i:'hide',t:(d.getAttribute('data-nodraft')==='1'?'Show':'Hide')+' draft merge requests',run:function(){nodraft(d.getAttribute('data-nodraft')!=='1')}});it.push({g:'Actions',i:'undo',t:'Reset the layout',run:function(){try{localStorage.removeItem(lk())}catch(x){}applyL(readL());toast('Layout reset')}});
-d.querySelectorAll('.mrrow[data-mr]').forEach(function(r){var t=r.querySelector('.tt');it.push({g:'Merge requests',i:'gitlab',t:t?t.textContent:'',s:r.getAttribute('data-mr'),run:function(){openDetail(r)}})});
+d.querySelectorAll('.mrrow[data-mr]').forEach(function(r){var t=r.querySelector('.tt');it.push({g:'Merge requests',i:r.classList.contains('mrrow-github')?'mrs':'gitlab',t:t?t.textContent:'',s:r.getAttribute('data-mr'),run:function(){openDetail(r)}})});
 d.querySelectorAll('.tk[data-issue]').forEach(function(r){var t=r.querySelector('.sum');it.push({g:'Sprint tickets',i:'jira',t:t?t.textContent:'',s:r.getAttribute('data-issue'),run:function(){openDetail(r)}})});
 d.querySelectorAll('.hd[data-issue]').forEach(function(r){var t=r.querySelector('.sum');it.push({g:'Helpdesk tickets',i:'jira',t:t?t.textContent:'',s:r.getAttribute('data-issue'),run:function(){openDetail(r)}})});
 d.querySelectorAll('.al[data-alert]').forEach(function(r){var t=r.querySelector('b');it.push({g:'Alerts',i:'opsgenie',t:t?t.textContent:'',s:(r.querySelector('.prio')||{}).textContent||'',run:function(){openDetail(r)}})});return it}

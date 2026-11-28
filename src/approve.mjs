@@ -2166,10 +2166,7 @@ export class ApproveServer {
       const byUrl = new Map();
       const norm = (u) => String(u || '').toLowerCase().replace(/[#?].*$/, '').replace(/\/+$/, '');
       const put = (mr) => { const k = norm(mr.url); if (k && !byUrl.has(k)) byUrl.set(k, mr); };
-      for (const mr of listed) {
-        const github = mr.provider === 'github';
-        put({ ref: `${mr.project}${github ? '#' : '!'}${mr.iid}`, project: mr.project, iid: mr.iid, title: mr.title, url: mr.url, state: 'opened', draft: mr.draft, listed: !github, provider: mr.provider });
-      }
+      for (const mr of listed) put({ ref: `${mr.project}${mr.provider === 'github' ? '#' : '!'}${mr.iid}`, project: mr.project, iid: mr.iid, title: mr.title, url: mr.url, state: 'opened', draft: mr.draft, listed: true, provider: mr.provider });
       for (const mr of found) put(mr);
       for (const l of links) {
         const m = /^https?:\/\/[^/]+\/(.+?)\/-\/merge_requests\/(\d+)/.exec(l.url);
@@ -2293,16 +2290,23 @@ export class ApproveServer {
 
   /** The detail panel of a merge request the visitor's dashboard lists, read with the visitor's own token. */
   async dashboardMrDetail(ref, res, session, t0 = performance.now()) {
-    const find = (data) => (data.mrs.items || []).find((mr) => mr.provider !== 'github' && `${mr.project}!${mr.iid}` === ref);
+    const find = (data) => (data.mrs.items || []).find((mr) => `${mr.project}${mr.provider === 'github' ? '#' : '!'}${mr.iid}` === ref);
     const data = await this.dashboardDataFor(session, find);
     const listed = data && find(data);
     if (!listed) return this.json(res, 404, {});
+    const github = listed.provider === 'github';
+    const readPr = this.dashboard.sources?.githubPr;
+    if (github && typeof readPr !== 'function') return this.json(res, 404, {});
     const t1 = performance.now();
     const key = `mr:${sha256Hex(session.sid)}:${ref}`;
     const now = this.now();
     let hit = this.dashSourceCache.get(key);
     if (!hit || now - hit.at > 30_000) {
-      hit = { at: now, promise: fetchMrDetail(this.gitlabHost, session.accessToken, listed.project, listed.iid) };
+      // A pull request is read with the bot's GitHub token, a merge request with the visitor's GitLab one.
+      const promise = github
+        ? Promise.resolve().then(() => readPr(listed.project, listed.iid))
+        : fetchMrDetail(this.gitlabHost, session.accessToken, listed.project, listed.iid);
+      hit = { at: now, promise };
       this.dashSourceCache.set(key, hit);
       hit.promise.catch(() => { if (this.dashSourceCache.get(key) === hit) this.dashSourceCache.delete(key); });
     }
@@ -2316,7 +2320,7 @@ export class ApproveServer {
       for (const n of names) { try { const u = this.avatarOf?.(n); if (u) avatars[n] = u; } catch { /* initials */ } }
       const ctx = { now: this.now(), timeZone: this.dashboard.timeZone, avatars, host: this.gitlabHost, merge: this.mergeEnabled };
       const { button, warning } = approveControl(listed, session.user.username);
-      return this.json(res, 200, mrDetail(detail, ctx, button + warning), { 'Server-Timing': serverTiming({ check: t1 - t0, fetch: t2 - t1, photos: performance.now() - t2 }, 'merge request') });
+      return this.json(res, 200, mrDetail(detail, ctx, button + warning, { github }), { 'Server-Timing': serverTiming({ check: t1 - t0, fetch: t2 - t1, photos: performance.now() - t2 }, 'merge request') });
     } catch (err) {
       log(`Dashboard could not read ${ref} for ${session.user.username}: ${err.message}`);
       return this.json(res, 502, {});

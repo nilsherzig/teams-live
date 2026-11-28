@@ -201,8 +201,9 @@ services.teams-live.settings.github = {
 - Pull requests are read with this token, not the visitor's: everybody who may
   open the dashboard or use `/mrs` sees the titles of everything listed here,
   private repositories included.
-- Read only: no approving or merging, and no detail panel. A row links to
-  GitHub; its Approve button is greyed out and says why.
+- Read only: no approving or merging. A row opens the same detail panel as a
+  merge request (description, approvals, checks, changed files); its Approve
+  button is greyed out and says why.
 - `orgs`, `repos` and each value can be `{ _secret = path; }` references.
 
 ### Connector alerts
@@ -597,7 +598,7 @@ signed-in start page:
   **Merge** (in the row and on the Approvals row of the detail panel): after a confirmation prompt, one merge as the
   visitor's own GitLab account, pinned to the head commit the page showed and checked again first, never repeated.
 - **Helpdesk** (Jira): the first 50 tickets of `jira.helpdesk_jql` with priority, assignee, age and status, read by
-  the bot; a click opens the ticket panel. The card is on the overview and, with the sprint board, in the
+  the bot (cached, also across restarts, and refreshed in the background); a click opens the ticket panel. The card is on the overview and, with the sprint board, in the
   **Ticketing** view.
 - **Active sprint** (Jira), **alerts** and **on-call** (OpsGenie: who is on duty per queue and the visitor's own
   current or next shift from the schedules' timelines, four weeks ahead, matched by name), the **next meetings** (the

@@ -33,8 +33,9 @@ function dashboardSources({ jira, opsgenie, hrworks, github }) {
   return {
     // GitHub pull requests, listed with the merge requests (read with the bot's token).
     github: github.isConfigured() ? () => github.listPullRequests() : null,
+    githubPr: github.isConfigured() ? (project, number) => github.getPullRequest(project, number) : null,
     sprint: jira.isConfigured() ? () => jira.getActiveSprintTasks() : null,
-    helpdesk: jira.isConfigured() && jira.helpdeskJql ? () => jira.getHelpdeskTickets() : null,
+    helpdesk: jira.isConfigured() && jira.helpdeskJql ? () => jira.cachedHelpdeskTickets() : null,
     // A ticket for the preview drawer, with what the sprint list leaves out (description, reporter, labels, dates).
     issue: jira.isConfigured()
       ? async (key) => {
@@ -236,6 +237,7 @@ async function main() {
   const jira = new JiraClient({
     ...config.jira,
     helpdeskJql: config.jira.helpdesk_jql,
+    helpdeskCacheFile: config.gitlab?.state_dir ? path.join(config.gitlab.state_dir, 'helpdesk-cache.json') : null,
     onAuthError: (err) => handleAuthError('Jira', err),
     onSuccess: () => handleServiceSuccess('Jira'),
   });
@@ -251,6 +253,13 @@ async function main() {
   });
 
   const github = new GitHubClient(config.github);
+
+  // The helpdesk list stays warm, so a visitor does not wait for Jira.
+  if (config.gitlab?.approve?.dashboard?.enable && jira.isConfigured() && jira.helpdeskJql) {
+    const warm = () => jira.cachedHelpdeskTickets().catch((err) => log.warn(`Could not read the helpdesk tickets: ${err.message}`));
+    void warm();
+    setInterval(warm, 5 * 60 * 1000).unref();
+  }
 
   let trouter = null;
   let webhookServer = null;

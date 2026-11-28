@@ -1,7 +1,7 @@
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { GitHubClient, normalizePullRequest, searchQueries, toListMr } from '../src/github.mjs';
-import { approveControl, mrFilters, mrsSection } from '../src/dashboard.mjs';
+import { approveControl, mrDetail, mrFilters, mrsSection } from '../src/dashboard.mjs';
 import { MergeRequestWatcher } from '../src/watcher.mjs';
 import { isRichMessage, messageMarkdown, setRichMessages } from '../src/teams.mjs';
 import { GITHUB_ICONS_SMALL } from '../src/github-icons-small.mjs';
@@ -53,7 +53,8 @@ test('dashboard row: marked as GitHub, links out, no GitLab actions', () => {
   assert.equal(mixed.match(/class="forge"/g).length, 1);
   assert.match(html, /example-org\/docs<\/a>#7/);
   assert.match(html, /href="https:\/\/github\.com\/example-org\/docs\/pull\/7"/);
-  assert.doesNotMatch(html, /data-mr=|data-sel=|data-approve|data-merge/);
+  assert.match(html, /data-mr="example-org\/docs#7"/);
+  assert.doesNotMatch(html, /data-sel=|data-approve|data-merge/);
 });
 
 test('listPullRequests: dedupes, keeps the last list when GitHub fails', async (t) => {
@@ -108,4 +109,30 @@ test('rows that cannot be approved here get a greyed-out button and the reason',
   for (const mr of [{ ...pr, draft: true }, { ...pr, approvedBy: [{ username: 'bob', name: 'Bob' }] }, { ...gitlab, author: { username: 'bob' } }]) {
     assert.equal(approveControl(mr, 'bob').warning, '');
   }
+});
+
+test('getPullRequest: the detail panel shows description, checks and changed files', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (String(url).includes('/files')) {
+      assert.match(String(url), /^https:\/\/api\.github\.com\/repos\/example-org\/docs\/pulls\/7\/files/);
+      return Response.json([{ filename: 'a.md', status: 'modified', changes: 2, patch: '@@ -1 +1 @@\n-old\n+new' }, { filename: 'logo.png', status: 'modified', changes: 1 }]);
+    }
+    return Response.json({ data: { repository: { pullRequest: node({
+      state: 'OPEN',
+      body: 'Adds <script>alert(1)</script> **translations**',
+      commits: { nodes: [{ commit: { statusCheckRollup: { state: 'FAILURE', contexts: { nodes: [
+        { __typename: 'CheckRun', name: 'lint', status: 'COMPLETED', conclusion: 'FAILURE', checkSuite: { workflowRun: { workflow: { name: 'CI' } } } },
+        { __typename: 'StatusContext', context: 'deploy', state: 'PENDING' },
+      ] } } } }] },
+    }) } } });
+  });
+  const detail = await new GitHubClient({ token: 't', orgs: ['example-org'] }).getPullRequest('example-org/docs', 7);
+  assert.deepEqual(detail.jobs.map((j) => [j.stage, j.status]), [['CI', 'failed'], ['statuses', 'pending']]);
+  const panel = mrDetail(detail, { host: 'gitlab.example.com', avatars: {}, now: Date.now(), merge: true }, '', { github: true });
+  assert.equal(panel.urlLabel, 'Open in GitHub');
+  assert.equal(panel.url, 'https://github.com/example-org/docs/pull/7');
+  assert.match(panel.html, /<strong>translations<\/strong>|<b>translations<\/b>/);
+  assert.doesNotMatch(panel.html, /<script>|data-merge|GitLab/);
+  assert.match(panel.html, /too large or binary\. See it in GitHub/);
+  assert.match(panel.html, /example-org\/docs\/pull\/7\/checks/);
 });

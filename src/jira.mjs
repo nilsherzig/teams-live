@@ -1,4 +1,13 @@
 import './test-guard.mjs';
+import fs from 'node:fs';
+import { createLogger } from './logger.mjs';
+
+const log = createLogger('jira');
+
+// The helpdesk list is served from the cache; older than this it is read again before it is shown.
+const HELPDESK_FRESH_MS = 60_000;
+const HELPDESK_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
 /** A failed Jira HTTP request; `status` is the HTTP status code. */
 export class JiraHttpError extends Error {
   constructor(message, status, { resource = false } = {}) {
@@ -15,12 +24,15 @@ export class JiraHttpError extends Error {
 }
 
 export class JiraClient {
-  constructor({ url = '', token = '', boardId = '', project = 'CKS', helpdeskJql = '', onAuthError = null, onSuccess = null } = {}) {
+  constructor({ url = '', token = '', boardId = '', project = 'CKS', helpdeskJql = '', helpdeskCacheFile = null, onAuthError = null, onSuccess = null } = {}) {
     this.baseUrl = (url || '').replace(/\/+$/, '');
     this.token = token || '';
     this.boardId = String(boardId || '').trim();
     this.project = String(project || 'CKS').trim();
     this.helpdeskJql = String(helpdeskJql || '').trim();
+    this.helpdeskCacheFile = helpdeskCacheFile;
+    this.helpdesk = this.loadHelpdeskCache();
+    this.helpdeskLoading = null;
     this.onAuthError = onAuthError;
     this.onSuccess = onSuccess;
     this.currentUser = null;
@@ -254,6 +266,50 @@ export class JiraClient {
       issueType: fields.issuetype?.name || 'Task',
       url: this.baseUrl ? `${this.baseUrl}/browse/${res.key}` : '',
     };
+  }
+
+  /** The saved helpdesk list of the same query, or null. */
+  loadHelpdeskCache() {
+    if (!this.helpdeskCacheFile) return null;
+    try {
+      const saved = JSON.parse(fs.readFileSync(this.helpdeskCacheFile, 'utf8'));
+      return saved?.jql === this.helpdeskJql && Number.isFinite(saved.at) && Array.isArray(saved.data?.tickets) ? { at: saved.at, data: saved.data } : null;
+    } catch (err) {
+      if (err.code !== 'ENOENT') log.warn(`Could not read the saved helpdesk tickets: ${err.message}`);
+      return null;
+    }
+  }
+
+  saveHelpdeskCache() {
+    if (!this.helpdeskCacheFile) return;
+    const tmp = `${this.helpdeskCacheFile}.tmp`;
+    try {
+      fs.writeFileSync(tmp, JSON.stringify({ jql: this.helpdeskJql, ...this.helpdesk }), { mode: 0o600 });
+      fs.renameSync(tmp, this.helpdeskCacheFile);
+    } catch (err) {
+      log.warn(`Could not save the helpdesk tickets: ${err.message}`);
+    }
+  }
+
+  /**
+   * The helpdesk list from the cache (kept in `helpdeskCacheFile` across restarts): older than a minute it is
+   * answered at once and read again in the background. Only without a list of the last day is Jira waited for.
+   */
+  async cachedHelpdeskTickets({ now = Date.now() } = {}) {
+    const hit = this.helpdesk && now - this.helpdesk.at < HELPDESK_MAX_AGE_MS ? this.helpdesk : null;
+    if (hit && now - hit.at < HELPDESK_FRESH_MS) return hit.data;
+    this.helpdeskLoading ||= this.getHelpdeskTickets()
+      .then((data) => {
+        this.helpdesk = { at: Date.now(), data };
+        this.saveHelpdeskCache();
+        return data;
+      })
+      .finally(() => {
+        this.helpdeskLoading = null;
+      });
+    if (!hit) return this.helpdeskLoading;
+    this.helpdeskLoading.catch((err) => log.warn(`Could not refresh the helpdesk tickets: ${err.message}`));
+    return hit.data;
   }
 
   /**
