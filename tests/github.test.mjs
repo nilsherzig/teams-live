@@ -54,6 +54,7 @@ test('dashboard row: marked as GitHub, links out, no GitLab actions', () => {
   assert.match(html, /example-org\/docs<\/a>#7/);
   assert.match(html, /href="https:\/\/github\.com\/example-org\/docs\/pull\/7"/);
   assert.match(html, /data-mr="example-org\/docs#7"/);
+  assert.match(html, /<label class="mrsel mrsel-off" title="[^"]+"><input type="checkbox" disabled /);
   assert.doesNotMatch(html, /data-sel=|data-approve|data-merge/);
 });
 
