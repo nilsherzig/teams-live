@@ -7,6 +7,7 @@ const log = createLogger('jira');
 // The helpdesk list is served from the cache; older than this it is read again before it is shown.
 const HELPDESK_FRESH_MS = 60_000;
 const HELPDESK_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const PROJECTS_TTL_MS = 6 * 60 * 60 * 1000;
 
 /** A failed Jira HTTP request; `status` is the HTTP status code. */
 export class JiraHttpError extends Error {
@@ -33,6 +34,7 @@ export class JiraClient {
     this.helpdeskCacheFile = helpdeskCacheFile;
     this.helpdesk = this.loadHelpdeskCache();
     this.helpdeskLoading = null;
+    this.projects = null;
     this.onAuthError = onAuthError;
     this.onSuccess = onSuccess;
     this.currentUser = null;
@@ -109,6 +111,20 @@ export class JiraClient {
     }
 
     return results;
+  }
+
+  /**
+   * The ticket keys named anywhere in a free text (a merge request description), in order of appearance. Only
+   * keys of projects Jira really has count, so "UTF-8" or "SHA-256" are no tickets.
+   */
+  async findIssueKeys(text, { now = Date.now() } = {}) {
+    const found = [...String(text ?? '').matchAll(/(?<![A-Za-z0-9_])([A-Z][A-Z0-9]{0,15})-([1-9]\d{0,8})(?![A-Za-z0-9_])/g)];
+    if (!found.length) return [];
+    if (!this.projects || now - this.projects.at > PROJECTS_TTL_MS) {
+      const list = await this.request('rest/api/2/project');
+      this.projects = { at: now, keys: new Set((list || []).map((p) => p.key)) };
+    }
+    return [...new Set(found.filter((m) => this.projects.keys.has(m[1])).map((m) => `${m[1]}-${m[2]}`))];
   }
 
   issueUrl(key) {

@@ -69,6 +69,8 @@ function dashboardSources({ jira, opsgenie, hrworks, github }) {
             .filter((l) => /\/-\/merge_requests\/\d+/.test(l.url));
         }
       : null,
+    // The tickets a merge request's description names, for the detail panel.
+    issueRefs: jira.isConfigured() ? (text) => jira.findIssueKeys(text) : null,
     issueKeys: jira.isConfigured() ? (mr) => jira.findAssociatedIssues({ title: mr.title, source_branch: mr.source, author: mr.author }).map((i) => i.key) : null,
     alert: opsgenie.isConfigured() ? (id) => opsgenie.getAlert(id) : null,
     // Acknowledge or close an alert from the dashboard, noting who asked.

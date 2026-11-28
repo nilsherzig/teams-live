@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DASHBOARD_CSS, DEFAULT_LAYOUT, dashboardPeople, helpdeskSection } from '../src/dashboard.mjs';
+import { DASHBOARD_CSS, DEFAULT_LAYOUT, dashboardPeople, helpdeskSection, mrDetail } from '../src/dashboard.mjs';
 import { JiraClient } from '../src/jira.mjs';
 
 const ctx = { name: 'Bob Example', avatars: {}, now: Date.parse('2026-01-03T00:00:00Z') };
@@ -71,4 +71,19 @@ test('the Ticketing view shows the Helpdesk card', () => {
   const rules = css.match(/\.dash\[data-view=sprint\] \.box:not\([^{,]*/g);
   assert.ok(rules.length);
   for (const rule of rules) assert.match(rule, /data-sec=helpdesk/);
+});
+
+test('findIssueKeys: only keys of existing projects, each once', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json([{ key: 'APP' }, { key: 'OPS' }]));
+  const jira = new JiraClient({ url: 'https://jira.example.com', token: 't' });
+  assert.deepEqual(await jira.findIssueKeys('Closes APP-12, see OPS-3 and APP-12; UTF-8, SHA-256'), ['APP-12', 'OPS-3']);
+});
+
+test('the merge request panel: tickets in the header and in the description', () => {
+  const mr = { iid: 1, title: 'x', state: 'opened', web_url: 'https://gitlab.example.com/group/app/-/merge_requests/1', description: 'Closes APP-12, not APP-99.\n\n`APP-12` and [APP-12](https://jira.example.com/browse/APP-12)' };
+  const { html } = mrDetail({ mr, approvals: {}, jobs: [], diffs: null }, { host: 'gitlab.example.com', avatars: {}, now: 0 }, '', { tickets: ['APP-12'] });
+  assert.match(html, /<dt>Ticket<\/dt><dd><span class="dstate"><button type="button" class="tchip" data-issue="APP-12"/);
+  assert.equal(html.match(/class="tref" data-issue="APP-12"/g).length, 1, 'not in code or links');
+  assert.doesNotMatch(html, /data-issue="APP-99"/);
+  assert.match(html, /<code>APP-12<\/code>/);
 });

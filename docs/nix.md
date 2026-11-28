@@ -604,6 +604,8 @@ signed-in start page:
   current or next shift from the schedules' timelines, four weeks ahead, matched by name), the **next meetings** (the
   Teams calendar of the account teams-live runs as) and **leave** (who of the HR WORKS team is away this week). These
   are read by the bot with its own accounts, at most once a minute for everyone. Each card can be hidden.
+- A merge request's (or pull request's) panel lists its tickets (branch, title, description) in the header, and
+  ticket keys in the description open the ticket panel. Only keys of existing Jira projects count.
 - **People** are clickable everywhere (authors, approvers, assignees, people on duty, meeting organizers, people on
   leave): the person panel shows their Teams directory entry, Teams presence and HR WORKS absence, with Teams chat,
   call and email links. It answers only for people the visitor's dashboard shows.

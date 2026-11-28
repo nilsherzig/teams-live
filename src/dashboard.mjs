@@ -980,11 +980,37 @@ export function markdownToHtml(src) {
 const MR_STATE = { opened: ['ok', 'Open'], merged: ['merged', 'Merged'], closed: ['bad', 'Closed'], locked: ['idle', 'Locked'] };
 const MERGE_TEXT = { mergeable: 'Ready to merge', not_approved: 'Approval required', ci_still_running: 'Pipeline running', ci_must_pass: 'Pipeline must succeed', conflict: 'Merge conflicts', need_rebase: 'Needs a rebase', draft_status: 'Draft', discussions_not_resolved: 'Unresolved threads', checking: 'Checking', not_open: 'Not open', blocked_status: 'Blocked by another merge request', requested_changes: 'Changes requested' };
 
+/** A ticket as a chip that opens its panel. */
+const ticketChip = (key) => `<button type="button" class="tchip" data-issue="${escapeHtml(key)}" title="Preview ${escapeHtml(key)}">${ICONS.ticket}${escapeHtml(key)}</button>`;
+
+/**
+ * Rendered (already escaped) HTML with the given ticket keys in its text as buttons that open the ticket panel.
+ * Tags, links and code stay as they are.
+ */
+export function linkTickets(html, keys = []) {
+  const known = new Set(keys);
+  if (!known.size) return html;
+  let skip = 0;
+  return html
+    .split(/(<[^>]*>)/)
+    .map((part) => {
+      if (part.startsWith('<')) {
+        const tag = /^<(\/?)(a|code|pre|button)\b/i.exec(part);
+        if (tag) skip = Math.max(0, skip + (tag[1] ? -1 : 1));
+        return part;
+      }
+      if (skip) return part;
+      return part.replace(/(?<![A-Za-z0-9_])[A-Z][A-Z0-9]{0,15}-[1-9]\d{0,8}(?![A-Za-z0-9_])/g, (key) =>
+        known.has(key) ? `<button type="button" class="tref" data-issue="${escapeHtml(key)}" title="Preview ${escapeHtml(key)}">${escapeHtml(key)}</button>` : key);
+    })
+    .join('');
+}
+
 /**
  * A merge request, or with `github` a pull request in the same shape (see toDetail in github.mjs), for the detail
  * panel: `{title, html, url}`; `approve` is the row's Approve button, if any.
  */
-export function mrDetail({ mr, approvals, jobs, diffs }, ctx, approve = '', { github = false } = {}) {
+export function mrDetail({ mr, approvals, jobs, diffs }, ctx, approve = '', { github = false, tickets = [] } = {}) {
   const forge = github ? 'GitHub' : 'GitLab';
   const link = (value) => (github ? webLink(value) : safeLink(value, ctx.host));
   const tail = github ? /\/pull\/\d+.*$/ : /\/-\/merge_requests\/.*$/;
@@ -1030,13 +1056,14 @@ export function mrDetail({ mr, approvals, jobs, diffs }, ctx, approve = '', { gi
       ['Repo', !project ? '' : projectUrl ? `<a class="dref" href="${escapeHtml(projectUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(project)}</a>` : `<span class="dref">${escapeHtml(project)}</span>`],
       ['Branches', `${branch(mr.source_branch)} → ${branch(mr.target_branch)}`],
       ['Author', person(mr.author)],
+      [tickets.length > 1 ? 'Tickets' : 'Ticket', tickets.length ? `<span class="dstate">${tickets.map(ticketChip).join('')}</span>` : ''],
       ['Approvals', `<span class="appr-line">${badge}${approvedBy.length ? `<span class="note">by ${approvedBy.map((u) => personRef(u.name || u.username, ctx.avatars, { avatar: false })).join(', ')}</span>` : ''}${approve}${merge}</span>`],
       ['Pipeline', pipeline],
       ['Created', escapeHtml(`${when(mr.created_at, ctx)}${mr.updated_at && mr.updated_at !== mr.created_at ? ` · updated ${ago(mr.updated_at, ctx.now)}` : ''}`)],
       openRow(url, `Open in ${forge}`, github ? '' : 'gitlab'),
     ]) +
     '</div>' +
-    (mr.description && mr.description.trim() ? `<div class="dtext rich">${markdownToHtml(clip(mr.description, 20000))}</div>` : '<p class="note">No description.</p>') +
+    (mr.description && mr.description.trim() ? `<div class="dtext rich">${linkTickets(markdownToHtml(clip(mr.description, 20000)), tickets)}</div>` : '<p class="note">No description.</p>') +
     diffsSection(diffs, url, github ? { forge, filesPath: '/files' } : {});
   return { title: mr.title || `${github ? 'Pull request #' : 'Merge request !'}${mr.iid}`, html, url, urlLabel: `Open in ${forge}` };
 }
@@ -1561,6 +1588,7 @@ export const DASHBOARD_CSS = [
   '.forge{display:inline-flex;align-items:center;align-self:center;margin-right:.25rem}.mrsel.mrsel-off,.mrsel.mrsel-off input{cursor:not-allowed}.mrsel-off input{opacity:.4}.appr-off{display:inline-flex;cursor:not-allowed}.appr-line .appr-off{margin-left:auto}.appr-line .appr-why{flex-basis:100%}.appr-off .btn{opacity:.5;pointer-events:none}.appr-why{display:block;font-size:.75rem;color:var(--muted)}',
   '.dot{width:20px;height:20px;border-radius:50%;display:grid;place-items:center}.dot .di{width:12px;height:12px;stroke-width:2.6}.dot-ok{background:var(--ok-bg);color:var(--ok)}.dot-bad{background:var(--closed-bg);color:var(--closed)}.dot-run{background:var(--run-bg);color:var(--run)}.dot-idle{background:var(--draft-bg);color:var(--draft)}',
   '.ci-ic{display:block;flex:none}.ci-none{width:16px;height:16px;border-radius:50%;border:1.5px dashed var(--line-strong);flex:none}.appr-badge{display:block;flex:none;height:18px;width:auto}.side [hidden]{display:none!important}',
+  '.tref{border:0;background:none;padding:0;font:inherit;color:var(--accent);cursor:pointer}.tref:hover{text-decoration:underline}',
   '.hdlist{list-style:none;margin:0;padding:0}.hd{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.7rem;align-items:center;padding:.6rem 1rem;border-top:1px solid var(--line);cursor:pointer;transition:background .15s}.hd:first-child{border-top:0}.hd:hover{background:var(--subtle)}.hd:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}.hdmain{min-width:0}.hdmain .sum{display:block;font-size:.86rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hdmain small{display:flex;flex-wrap:wrap;gap:.1rem .4rem;align-items:center;color:var(--muted);font-size:.8rem}.hdmain .key{font-family:var(--mono)}.hdlist .none{padding:.6rem 1rem;color:var(--muted);font-size:.8rem;border-top:1px solid var(--line)}',
   '.col.drop-here{background:var(--run-bg);box-shadow:inset 0 0 0 2px var(--btn)}@media (hover:hover) and (pointer:fine){.tk[data-issue]{touch-action:none}}.tk[data-issue]{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}.tk.tk-armed{transform:scale(1.03);box-shadow:var(--shadow-lg);border-color:var(--focus)}.tk.moved{animation:tl-new 1.6s var(--ease)}',
   '.tk[data-issue],.al[data-alert]{cursor:pointer}.tk[data-issue]:focus-visible,.al[data-alert]:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}.al[data-alert]{transition:background .15s}.al[data-alert]:hover{background:var(--subtle)}',

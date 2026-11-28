@@ -2023,6 +2023,26 @@ export class ApproveServer {
     }
   }
 
+  /**
+   * The tickets of a merge request's panel: those of its branch and title, then those its description names. The
+   * visitor may open them from then on, like the tickets the dashboard lists.
+   */
+  async mrTickets(session, listed, mr) {
+    let named = [];
+    const fn = this.dashboard.sources?.issueRefs;
+    if (typeof fn === 'function') {
+      try {
+        named = await fn(`${mr.title || ''}\n${mr.description || ''}`);
+      } catch (err) {
+        log(`Dashboard could not look up the tickets of a description: ${err.message}`);
+      }
+    }
+    const keys = [...new Set([...(listed.issues || []), ...named])].filter((k) => /^[A-Z][A-Z0-9]{0,15}-[1-9]\d{0,8}$/.test(k)).slice(0, 20);
+    const shown = (session.issuesShown ||= new Set());
+    for (const k of keys) shown.add(k);
+    return keys;
+  }
+
   /** The Jira tickets a merge request names (branch, title), as keys; [] without Jira. */
   mrIssueKeys(mr) {
     const fn = this.dashboard.sources?.issueKeys;
@@ -2052,6 +2072,7 @@ export class ApproveServer {
         for (const k of ['todo', 'inProgress', 'inReview']) for (const t of data.sprint.data?.[k] || []) keys.add(String(t.key).toUpperCase());
         for (const mr of data.mrs.items || []) for (const k of mr.issues || []) keys.add(k);
         for (const t of data.helpdesk?.data?.tickets || []) keys.add(String(t.key).toUpperCase());
+        for (const k of session.issuesShown || []) keys.add(k);
         return keys.has(id);
       };
       if (!/^[A-Z][A-Z0-9]{0,15}-[1-9]\d{0,8}$/.test(id)) return this.json(res, 404, {});
@@ -2320,7 +2341,8 @@ export class ApproveServer {
       for (const n of names) { try { const u = this.avatarOf?.(n); if (u) avatars[n] = u; } catch { /* initials */ } }
       const ctx = { now: this.now(), timeZone: this.dashboard.timeZone, avatars, host: this.gitlabHost, merge: this.mergeEnabled };
       const { button, warning } = approveControl(listed, session.user.username);
-      return this.json(res, 200, mrDetail(detail, ctx, button + warning, { github }), { 'Server-Timing': serverTiming({ check: t1 - t0, fetch: t2 - t1, photos: performance.now() - t2 }, 'merge request') });
+      const tickets = await this.mrTickets(session, listed, detail.mr);
+      return this.json(res, 200, mrDetail(detail, ctx, button + warning, { github, tickets }), { 'Server-Timing': serverTiming({ check: t1 - t0, fetch: t2 - t1, photos: performance.now() - t2 }, 'merge request') });
     } catch (err) {
       log(`Dashboard could not read ${ref} for ${session.user.username}: ${err.message}`);
       return this.json(res, 502, {});
