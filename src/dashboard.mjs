@@ -1,5 +1,5 @@
 // The dashboard: one signed-in page with the open merge requests of the configured GitLab group, the active
-// sprint, the open alerts with who is on call, and the next meetings.
+// sprint, the helpdesk tickets, the open alerts with who is on call, and the next meetings.
 //
 // Who may see it: a GitLab user who signs in (OAuth, the same application as the approval flow) and is an
 // active member of the configured group (and, when `oauth.allowed_users` is set, on that list too). The merge
@@ -288,6 +288,7 @@ export const ICONS = {
   overview: svg('<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>'),
   mrs: svg('<circle cx="6" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="19" r="2.2"/><path d="M6 7.2v9.6M18 16.8V9a3 3 0 0 0-3-3h-4"/><path d="M13 3.8L10.8 6 13 8.2"/>'),
   sprint: svg('<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9.5 4v16M14.5 4v16"/>'),
+  helpdesk: svg('<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.5"/><path d="M6 6l3.5 3.5M18 6l-3.5 3.5M6 18l3.5-3.5M18 18l-3.5-3.5"/>'),
   alerts: svg('<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/>'),
   meetings: svg('<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>'),
   check: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
@@ -482,6 +483,26 @@ export function sprintSection(state, ctx) {
   }).join('');
   const bulkBar = `<div class="mrbulk" data-tbulk hidden><b data-tbulk-n></b><span class="sp"></span><span class="note">Move to</span>${SPRINT_COLUMNS.map(([k, label]) => `<button type="button" class="btn btn-secondary btn-sm" data-tbulk-to="${k}">${escapeHtml(label)}</button>`).join('')}<button type="button" class="btn btn-secondary btn-sm" data-tbulk-clear>Clear</button></div>`;
   return `${bulkBar}<div class="board">${cols}</div>`;
+}
+
+/** The Helpdesk card: the tickets of the configured query, in its order; a row opens the ticket panel. */
+export function helpdeskSection(state, ctx) {
+  if (!state || state.off) return '<p class="empty">The helpdesk query is not configured.</p>';
+  if (state.error) return `<p class="empty">${escapeHtml(state.error)}</p>`;
+  const tickets = state.data?.tickets || [];
+  if (!tickets.length) return `<p class="empty ok">${ICONS.check}No open helpdesk tickets.</p>`;
+  const me = lower(ctx.name);
+  const rows = tickets.map((t) => {
+    const tone = t.statusCategory === 'done' ? 'ok' : t.statusCategory === 'indeterminate' ? 'run' : 'idle';
+    const mine = me && lower(t.assignee) === me;
+    return (
+      `<li class="hd${mine ? ' mine' : ''}" data-key="${escapeHtml(t.key)}" data-issue="${escapeHtml(t.key)}" role="button" tabindex="0" aria-label="${escapeHtml(`${t.key}: ${t.summary}`)}">` +
+      `<div class="hdmain"><b class="sum">${escapeHtml(t.summary)}</b><small><span class="key">${escapeHtml(t.key)}</span>${t.priority ? `<span>· ${escapeHtml(t.priority)}</span>` : ''}<span>· ${personRef(t.assignee || 'Unassigned', ctx.avatars)}</span>${t.updated ? `<span>· updated ${escapeHtml(ago(t.updated, ctx.now))}</span>` : ''}</small></div>` +
+      `<span class="pill pill-${tone}">${escapeHtml(t.status)}</span></li>`
+    );
+  });
+  const rest = Number(state.data?.total) - tickets.length;
+  return `<ul class="hdlist">${rows.join('')}${rest > 0 ? `<li class="none">${rest} more in Jira</li>` : ''}</ul>`;
 }
 
 const PRIORITY_ORDER = { P1: 1, P2: 2, P3: 3, P4: 4, P5: 5 };
@@ -1069,6 +1090,7 @@ export function dashboardPeople(data) {
   const add = (n) => { const v = String(n || '').trim(); if (v && v.length <= 120) names.add(v); };
   for (const mr of data?.mrs?.items || []) { add(mr.author?.name); for (const u of mr.approvedBy || []) add(u.name); }
   for (const k of ['todo', 'inProgress', 'inReview']) for (const t of data?.sprint?.data?.[k] || []) { add(t.assignee); add(t.reporter); }
+  for (const t of data?.helpdesk?.data?.tickets || []) { add(t.assignee); add(t.reporter); }
   for (const d of data?.alerts?.data?.duty || []) { if (d?.who) add(d.who); for (const p of d?.people || []) add(p?.name); }
   for (const m of Array.isArray(data?.meetings?.data) ? data.meetings.data : []) add(m.organizer);
   const leave = data?.leave?.data;
@@ -1258,6 +1280,7 @@ export function renderSections(data, ctx) {
     ...statsSection(data, ctx),
     mrs: mrsSection(data.mrs, ctx),
     sprint: sprintSection(data.sprint, ctx),
+    helpdesk: helpdeskSection(data.helpdesk, ctx),
     alerts: alertsSection(data.alerts, ctx),
     oncall: oncallSection(data.alerts, ctx),
     meetings: meetingsSection(data.meetings, ctx),
@@ -1369,7 +1392,7 @@ export function settingsSection() {
 const NAV = [
   ['overview', 'Overview', 'Overview'],
   ['mrs', 'Merge requests', 'MRs'],
-  ['sprint', 'Sprint', 'Sprint'],
+  ['sprint', 'Ticketing', 'Tickets'],
   ['alerts', 'Alerts', 'Alerts'],
   ['meetings', 'Calendar', 'Calendar'],
 ];
@@ -1382,13 +1405,14 @@ const SECTIONS = [
   ['alerts', 'Alerts'],
   ['oncall', 'On-call'],
   ['sprint', 'Active sprint'],
+  ['helpdesk', 'Helpdesk'],
   ['meetings', 'Calendar'],
   ['leave', 'Leave'],
   ['teamleave', 'Team leave'],
 ];
 
 // The default layout: rows of columns (relative widths) holding stacks of cards. Each visitor can rearrange it.
-export const DEFAULT_LAYOUT = { rows: [{ cols: STAT_CARDS.map(([k]) => ({ w: 3, cards: [k] })) }, { cols: [{ w: 8, cards: ['mrs', 'sprint'] }, { w: 4, cards: ['alerts', 'oncall', 'meetings', 'leave'] }] }, { cols: [{ w: 12, cards: ['teamleave'] }] }] };
+export const DEFAULT_LAYOUT = { rows: [{ cols: STAT_CARDS.map(([k]) => ({ w: 3, cards: [k] })) }, { cols: [{ w: 8, cards: ['mrs', 'sprint', 'helpdesk'] }, { w: 4, cards: ['alerts', 'oncall', 'meetings', 'leave'] }] }, { cols: [{ w: 12, cards: ['teamleave'] }] }] };
 
 /** The body of the dashboard page (inside the common header). */
 export function dashboardBody({ data, ctx, csrf, filter, updated, pushKey = '' }) {
@@ -1510,7 +1534,7 @@ export const DASHBOARD_CSS = [
   '.box.lifted{position:fixed;z-index:35;margin:0;pointer-events:none;box-shadow:var(--shadow-lg);transform:rotate(.6deg) scale(1.015);outline-color:var(--btn)!important;animation:none!important}.box.lifted>header{cursor:grabbing}',
   '.lcol-rs{position:absolute;top:0;bottom:0;right:calc(-.55rem - 5px);width:10px;cursor:col-resize;z-index:6;display:none}.dash.editing .lcol-rs{display:block}.lcol-rs::after{content:"";position:absolute;left:4px;top:15%;bottom:15%;width:2px;border-radius:1px;background:var(--line-strong);transition:background .15s}.lcol-rs:hover::after,.resizing-col>.lcol-rs::after{background:var(--btn)}',
   '.dash[data-view=overview] .lcol:not(:has(>.box:not(.is-hidden))):not(:has(>.box-ph)),.dash[data-view=overview] .lrow:not(:has(.box:not(.is-hidden))):not(:has(.box-ph)){display:none}',
-  '.dash[data-view=mrs] .lcol:not(:has([data-sec=mrs])),.dash[data-view=mrs] .lrow:not(:has([data-sec=mrs])),.dash[data-view=sprint] .lcol:not(:has([data-sec=sprint])),.dash[data-view=sprint] .lrow:not(:has([data-sec=sprint])),.dash[data-view=alerts] .lcol:not(:has([data-sec=alerts],[data-sec=oncall])),.dash[data-view=alerts] .lrow:not(:has([data-sec=alerts],[data-sec=oncall])),.dash[data-view=meetings] .lcol:not(:has([data-sec=meetings],[data-sec=leave],[data-sec=teamleave])),.dash[data-view=meetings] .lrow:not(:has([data-sec=meetings],[data-sec=leave],[data-sec=teamleave])){display:none}',
+  '.dash[data-view=mrs] .lcol:not(:has([data-sec=mrs])),.dash[data-view=mrs] .lrow:not(:has([data-sec=mrs])),.dash[data-view=sprint] .lcol:not(:has([data-sec=sprint],[data-sec=helpdesk])),.dash[data-view=sprint] .lrow:not(:has([data-sec=sprint],[data-sec=helpdesk])),.dash[data-view=alerts] .lcol:not(:has([data-sec=alerts],[data-sec=oncall])),.dash[data-view=alerts] .lrow:not(:has([data-sec=alerts],[data-sec=oncall])),.dash[data-view=meetings] .lcol:not(:has([data-sec=meetings],[data-sec=leave],[data-sec=teamleave])),.dash[data-view=meetings] .lrow:not(:has([data-sec=meetings],[data-sec=leave],[data-sec=teamleave])){display:none}',
   '.hidden-bar button.wiggle{animation:tl-wiggle .7s var(--ease),tl-chip 1.6s var(--ease)}@keyframes tl-wiggle{0%{transform:scale(.6)}25%{transform:scale(1.12) rotate(-6deg)}45%{transform:rotate(5deg)}65%{transform:rotate(-3deg)}85%{transform:rotate(1.5deg)}100%{transform:none}}@keyframes tl-chip{0%,40%{background:var(--run-bg);color:var(--run);border-color:var(--run)}}',
   '.lstrip{flex:none;height:44px;border:2px dashed var(--line-strong);border-radius:8px;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:.8rem;animation:tl-fade .2s var(--ease);transition:background .15s,border-color .15s,color .15s}.lstrip.hot{border-color:var(--btn);background:var(--run-bg);color:var(--run)}',
   '.box-ph{flex:none;border:2px dashed var(--btn);border-radius:8px;background:var(--run-bg);opacity:.55}.tk-ph{list-style:none;border:2px dashed var(--btn);border-radius:6px;background:var(--run-bg);opacity:.6}.tk.lifted-tk{position:fixed;z-index:35;pointer-events:none;box-shadow:var(--shadow-lg);transform:rotate(1.5deg) scale(1.03);cursor:grabbing}',
@@ -1532,9 +1556,10 @@ export const DASHBOARD_CSS = [
   '.mrrow{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;gap:.7rem;align-items:center;padding:.65rem 1rem;border-top:1px solid var(--line);transition:background .15s;animation:tl-rise .3s var(--ease) both}.mrrow:first-child{border-top:0}.mrrow:hover{background:var(--subtle)}',
   '.mrrow .av{margin:0;width:28px;height:28px}.mrmain{min-width:0}.mrmain .t{display:flex;align-items:center;gap:.35rem;font-weight:600;min-width:0}.mrmain .t .tt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.mrmain .t .pill{flex:none}.mr-ext{flex:none;display:grid;place-items:center;width:20px;height:20px;border-radius:4px;color:var(--muted);opacity:.55;transition:opacity .15s,background .15s,color .15s}.mr-ext .di{width:13px;height:13px}.mrrow:hover .mr-ext,.mr-ext:focus-visible{opacity:1}.mr-ext:hover{background:var(--subtle);color:var(--accent);text-decoration:none}.mrmain .m{font-size:.8rem;color:var(--muted);display:flex;flex-wrap:wrap;gap:.1rem .4rem}',
   '.muted-link{color:var(--muted)}.mrside{display:flex;gap:.6rem;align-items:center}',
-  '.forge{display:inline-flex;align-items:center;align-self:center}.appr-off{display:inline-flex;cursor:not-allowed}.appr-line .appr-off{margin-left:auto}.appr-line .appr-why{flex-basis:100%}.appr-off .btn{opacity:.5;pointer-events:none}.appr-why{display:block;margin-top:.15rem;font-size:.75rem;color:var(--muted)}.mrmain .t a.tt{color:inherit}',
+  '.forge{display:inline-flex;align-items:center;align-self:center;margin-right:.25rem}.appr-off{display:inline-flex;cursor:not-allowed}.appr-line .appr-off{margin-left:auto}.appr-line .appr-why{flex-basis:100%}.appr-off .btn{opacity:.5;pointer-events:none}.appr-why{display:block;margin-top:.15rem;font-size:.75rem;color:var(--muted)}.mrmain .t a.tt{color:inherit}',
   '.dot{width:20px;height:20px;border-radius:50%;display:grid;place-items:center}.dot .di{width:12px;height:12px;stroke-width:2.6}.dot-ok{background:var(--ok-bg);color:var(--ok)}.dot-bad{background:var(--closed-bg);color:var(--closed)}.dot-run{background:var(--run-bg);color:var(--run)}.dot-idle{background:var(--draft-bg);color:var(--draft)}',
   '.ci-ic{display:block;flex:none}.ci-none{width:16px;height:16px;border-radius:50%;border:1.5px dashed var(--line-strong);flex:none}.appr-badge{display:block;flex:none;height:18px;width:auto}.side [hidden]{display:none!important}',
+  '.hdlist{list-style:none;margin:0;padding:0}.hd{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.7rem;align-items:center;padding:.6rem 1rem;border-top:1px solid var(--line);cursor:pointer;transition:background .15s}.hd:first-child{border-top:0}.hd:hover{background:var(--subtle)}.hd:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}.hdmain{min-width:0}.hdmain .sum{display:block;font-size:.86rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hdmain small{display:flex;flex-wrap:wrap;gap:.1rem .4rem;align-items:center;color:var(--muted);font-size:.8rem}.hdmain .key{font-family:var(--mono)}.hdlist .none{padding:.6rem 1rem;color:var(--muted);font-size:.8rem;border-top:1px solid var(--line)}',
   '.col.drop-here{background:var(--run-bg);box-shadow:inset 0 0 0 2px var(--btn)}@media (hover:hover) and (pointer:fine){.tk[data-issue]{touch-action:none}}.tk[data-issue]{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}.tk.tk-armed{transform:scale(1.03);box-shadow:var(--shadow-lg);border-color:var(--focus)}.tk.moved{animation:tl-new 1.6s var(--ease)}',
   '.tk[data-issue],.al[data-alert]{cursor:pointer}.tk[data-issue]:focus-visible,.al[data-alert]:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}.al[data-alert]{transition:background .15s}.al[data-alert]:hover{background:var(--subtle)}',
   '.tchip{display:inline-flex;align-items:center;gap:.25rem;font:600 .72rem var(--mono);color:var(--run);background:var(--run-bg);border:0;border-radius:4px;padding:.05rem .35rem;cursor:pointer;transition:filter .15s}.tchip:hover{filter:brightness(1.15)}.tchip .di{width:12px;height:12px}',
@@ -1748,10 +1773,11 @@ d.addEventListener('change',function(e){var c=e.target.closest&&e.target.closest
 function redetail(ref){if(!dr||dr.hidden||!dkey||dkey[0]!=='mr'||dkey[1]!==ref)return;var n=dreq,body=dr.querySelector('[data-drawer-body]');dget('/mr?ref='+encodeURIComponent(ref),true).then(function(x){if(!x||n!==dreq||dr.hidden)return;var st=body.scrollTop;body.innerHTML=x.html||'';body.scrollTop=st}).catch(function(){})}
 function refresh(){if((document.hidden&&!(non()&&!npush))||busy)return;var rb=document.querySelector('[data-refresh]');if(rb)rb.classList.add('busy');fetch(B+'/data',{credentials:'same-origin',cache:'no-store'}).then(function(r){nc=!!r.headers.get('X-TL-From-Cache');net(!nc&&r.status<500);if(r.status===401){forget();var u=document.getElementById('dash-updated');if(u)u.textContent='Signed out';if(rb)rb.title='Signed out. Reload the page to sign in again.';return null}return r.ok?r.json():null}).then(function(x){if(!x||busy)return;if(x.events&&!nc)nupdate(x.events);var s=x.sections||{};for(var k in s){var e=document.querySelector('[data-sec-body="'+k+'"]');if(!e||e.innerHTML===s[k])continue;var old={};e.querySelectorAll('[data-key]').forEach(function(n){old[n.getAttribute('data-key')]=1});var had=Object.keys(old).length;e.classList.add('settled');e.innerHTML=s[k];if(k==='sprint'){smn();tselUpdate()}if(k==='mrs'){mrn();pfIdle();selUpdate()}else if(k==='alerts'||k==='oncall'||k==='leave'){pfIdle();if(k==='alerts')aselUpdate()}if(had)e.querySelectorAll('[data-key]').forEach(function(n){if(!old[n.getAttribute('data-key')])n.classList.add('tl-new')})}var c=x.counts||{};for(var n in c){document.querySelectorAll('[data-count="'+n+'"]').forEach(function(el){el.textContent=c[n];el.hidden=!c[n]})}if(x.csrf){csrf.value=x.csrf;document.querySelectorAll('[data-csrf]').forEach(function(i){i.value=x.csrf})}var u=document.getElementById('dash-updated');if(u&&x.updated){u.textContent=x.updated;if(rb)rb.title='Updated '+x.updated+', refreshes every minute. Click to refresh now.'}mark()}).catch(function(){net(false)}).then(function(){if(rb)rb.classList.remove('busy')})}
 var pal=document.querySelector('[data-palette]'),pin=pal&&pal.querySelector('[data-pal-in]'),plist=pal&&pal.querySelector('[data-pal-list]'),pall=[],pshow=[],psel=0,plast=null;
-function palItems(){var it=[];[['overview','Overview'],['mrs','Merge requests'],['sprint','Sprint'],['alerts','Alerts'],['meetings','Calendar'],['settings','Settings']].forEach(function(v){it.push({g:'Go to',i:v[0],t:v[1],run:function(){view(v[0])}})});
+function palItems(){var it=[];[['overview','Overview'],['mrs','Merge requests'],['sprint','Ticketing'],['alerts','Alerts'],['meetings','Calendar'],['settings','Settings']].forEach(function(v){it.push({g:'Go to',i:v[0],t:v[1],run:function(){view(v[0])}})});
 it.push({g:'Actions',i:'refresh',t:'Refresh now',run:function(){refresh()}});it.push({g:'Actions',i:'bell',t:(non()?'Turn off':'Turn on')+' desktop notifications',run:function(){nmaster(!non())}});it.push({g:'Actions',i:'edit',t:editing()?'Finish customizing the layout':'Customize the layout',run:function(){setEdit(!editing())}});it.push({g:'Actions',i:'collapse',t:(d.classList.contains('collapsed')?'Expand':'Collapse')+' the sidebar',run:function(){collapse(!d.classList.contains('collapsed'))}});it.push({g:'Actions',i:'hide',t:(d.getAttribute('data-nodraft')==='1'?'Show':'Hide')+' draft merge requests',run:function(){nodraft(d.getAttribute('data-nodraft')!=='1')}});it.push({g:'Actions',i:'undo',t:'Reset the layout',run:function(){try{localStorage.removeItem(lk())}catch(x){}applyL(readL());toast('Layout reset')}});
 d.querySelectorAll('.mrrow[data-mr]').forEach(function(r){var t=r.querySelector('.tt');it.push({g:'Merge requests',i:'gitlab',t:t?t.textContent:'',s:r.getAttribute('data-mr'),run:function(){openDetail(r)}})});
 d.querySelectorAll('.tk[data-issue]').forEach(function(r){var t=r.querySelector('.sum');it.push({g:'Sprint tickets',i:'jira',t:t?t.textContent:'',s:r.getAttribute('data-issue'),run:function(){openDetail(r)}})});
+d.querySelectorAll('.hd[data-issue]').forEach(function(r){var t=r.querySelector('.sum');it.push({g:'Helpdesk tickets',i:'jira',t:t?t.textContent:'',s:r.getAttribute('data-issue'),run:function(){openDetail(r)}})});
 d.querySelectorAll('.al[data-alert]').forEach(function(r){var t=r.querySelector('b');it.push({g:'Alerts',i:'opsgenie',t:t?t.textContent:'',s:(r.querySelector('.prio')||{}).textContent||'',run:function(){openDetail(r)}})});return it}
 function palRender(){var q=pin.value.toLowerCase().split(' ').filter(Boolean);pshow=pall.filter(function(i){var h=(i.t+' '+(i.s||'')+' '+i.g).toLowerCase();return q.every(function(w){return h.indexOf(w)>=0})}).slice(0,80);if(psel>=pshow.length)psel=Math.max(0,pshow.length-1);plist.textContent='';var g=null;if(!pshow.length){var n=document.createElement('li');n.className='none';n.textContent='Nothing matches.';plist.appendChild(n);return}pshow.forEach(function(i,k){if(i.g!==g){g=i.g;var h=document.createElement('li');h.className='grp';h.textContent=g;h.setAttribute('role','presentation');plist.appendChild(h)}var li=document.createElement('li');li.className='it';li.setAttribute('role','option');li.setAttribute('data-k',String(k));li.setAttribute('aria-selected',String(k===psel));var ic=i.i&&pal.querySelector('[data-pal-icons] [data-ico="'+i.i+'"]');if(ic){var c=ic.cloneNode(true);c.removeAttribute('data-ico');c.className='ico';li.appendChild(c)}var t=document.createElement('span');t.className='t';t.textContent=i.t;li.appendChild(t);if(i.s){var s2=document.createElement('span');s2.className='s';s2.textContent=i.s;li.appendChild(s2)}plist.appendChild(li)})}
 function palMark(){plist.querySelectorAll('.it').forEach(function(li){var on=+li.getAttribute('data-k')===psel;li.setAttribute('aria-selected',String(on));if(on&&li.scrollIntoView)li.scrollIntoView({block:'nearest'})})}

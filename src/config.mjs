@@ -468,6 +468,8 @@ export function loadConfig(configPath) {
     token_file: getNullableString(fileConfig.jira?.token_file) || process.env.JIRA_TOKEN_FILE || null,
     token: null,
     board_id: (getString(fileConfig.jira?.board_id) || process.env.JIRA_BOARD_ID || '').trim(),
+    // The query of the dashboard's Helpdesk card; without it the card says it is not configured.
+    helpdesk_jql: (getString(fileConfig.jira?.helpdesk_jql) || process.env.JIRA_HELPDESK_JQL || '').trim(),
   };
 
   if (jira.token_file && fs.existsSync(jira.token_file)) {

@@ -117,7 +117,7 @@ const DASH_TOKEN_MARGIN_MS = 2 * 60 * 1000;
 const MAX_DASH_SESSIONS = 200;
 const DASH_DATA_CACHE_MS = 20_000;
 const DASH_SOURCE_CACHE_MS = 60_000;
-const DASH_SOURCES = { sprint: 'Jira', alerts: 'OpsGenie', meetings: 'the calendar', leave: 'HR WORKS' };
+const DASH_SOURCES = { sprint: 'Jira', helpdesk: 'Jira', alerts: 'OpsGenie', meetings: 'the calendar', leave: 'HR WORKS' };
 // Push notifications: how often the server looks for new events of the subscribed browsers, how many browsers
 // one person and everyone together may subscribe, how long a seen event is remembered after it disappeared.
 const PUSH_POLL_MS = 60_000;
@@ -2051,6 +2051,7 @@ export class ApproveServer {
         const keys = new Set();
         for (const k of ['todo', 'inProgress', 'inReview']) for (const t of data.sprint.data?.[k] || []) keys.add(String(t.key).toUpperCase());
         for (const mr of data.mrs.items || []) for (const k of mr.issues || []) keys.add(k);
+        for (const t of data.helpdesk?.data?.tickets || []) keys.add(String(t.key).toUpperCase());
         return keys.has(id);
       };
       if (!/^[A-Z][A-Z0-9]{0,15}-[1-9]\d{0,8}$/.test(id)) return this.json(res, 404, {});
@@ -2227,6 +2228,7 @@ export class ApproveServer {
     const keys = [];
     for (const c of ['inProgress', 'inReview', 'todo']) for (const t of data.sprint.data?.[c] || []) keys.push(String(t.key).toUpperCase());
     for (const mr of data.mrs.items || []) for (const k of mr.issues || []) keys.push(k);
+    for (const t of data.helpdesk?.data?.tickets || []) keys.push(String(t.key).toUpperCase());
     const todo = [...new Set(keys)].filter((k) => /^[A-Z][A-Z0-9]{0,15}-[1-9]\d{0,8}$/.test(k)).slice(0, 40);
     let next = 0;
     const worker = async () => {
@@ -2328,7 +2330,7 @@ export class ApproveServer {
     const hit = this.dashData.get(key);
     if (hit && now - hit.at < DASH_DATA_CACHE_MS) return hit.promise;
     const promise = (async () => {
-      const [mrs, sprint, alerts, meetings, leave] = await Promise.all([
+      const [mrs, sprint, alerts, meetings, leave, helpdesk] = await Promise.all([
         Promise.all([fetchGroupMrs(this.gitlabHost, session.accessToken, this.dashboard.group), this.dashboardPullRequests()])
           .then(([items, github]) => {
             const all = [...items, ...github.items].sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
@@ -2344,8 +2346,9 @@ export class ApproveServer {
         this.dashSource('meetings'),
         // HR WORKS can take a minute, or fail after one: the page never waits for it, a later refresh shows it.
         this.dashboard.sources?.leave ? this.dashSourceNow('leave') : Promise.resolve({ off: true }),
+        this.dashboard.sources?.helpdesk ? this.dashSource('helpdesk') : Promise.resolve({ off: true }),
       ]);
-      const data = { at: this.now(), mrs, sprint, alerts, meetings, leave };
+      const data = { at: this.now(), mrs, sprint, alerts, meetings, leave, helpdesk };
       this.dashDataDone.set(key, data);
       this.warmPeople(data);
       this.warmIssues(session, data);
@@ -2365,6 +2368,7 @@ export class ApproveServer {
   async dashboardCtx(session, data) {
     const names = new Set();
     for (const mr of data.mrs.items || []) names.add(mr.author.name);
+    for (const t of data.helpdesk?.data?.tickets || []) if (t.assignee) names.add(t.assignee);
     for (const k of ['todo', 'inProgress', 'inReview']) for (const t of data.sprint.data?.[k] || []) if (t.assignee) names.add(t.assignee);
     if (this.avatarWarm && names.size) {
       try { await this.avatarWarm([...names].slice(0, 80)); } catch { /* initials */ }

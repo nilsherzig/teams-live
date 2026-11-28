@@ -153,6 +153,7 @@ All keys are optional. Defaults are in [`src/config.mjs`](../src/config.mjs).
 | `gitlab.webhook.adopt_hooks` | Hand-made hooks this service may take over, `[{ id, url }]` (none). |
 | `gitlab.webhook.accept_shared_secret` | Keep accepting the shared secret next to the per-hook tokens (false). |
 | `jira.url`, `.token_file`, `.board_id` | Jira for `/sprint`, `/issue` and `/standup`. |
+| `jira.helpdesk_jql` | JQL of the dashboard's **Helpdesk** card, for example one swimlane of a board: `filter = 123 AND project = HELP AND statusCategory != Done ORDER BY Rank ASC`. |
 | `confluence.url`, `.token_file` | Confluence instance and API token for doc links and `/doc`. |
 | `opsgenie.on_call_key`, `.support_key`, `.edge_key` | OpsGenie API keys for `/alerts` and `/oncall`. |
 | `opsgenie.on_call_schedule_id`, `.support_schedule_id` | Schedules for `/oncall`. |
@@ -595,6 +596,9 @@ signed-in start page:
   With `gitlab.approve.merge_enabled`, a merge request that GitLab reports as `mergeable` for the visitor also has
   **Merge** (in the row and on the Approvals row of the detail panel): after a confirmation prompt, one merge as the
   visitor's own GitLab account, pinned to the head commit the page showed and checked again first, never repeated.
+- **Helpdesk** (Jira): the first 50 tickets of `jira.helpdesk_jql` with priority, assignee, age and status, read by
+  the bot; a click opens the ticket panel. The card is on the overview and, with the sprint board, in the
+  **Ticketing** view.
 - **Active sprint** (Jira), **alerts** and **on-call** (OpsGenie: who is on duty per queue and the visitor's own
   current or next shift from the schedules' timelines, four weeks ahead, matched by name), the **next meetings** (the
   Teams calendar of the account teams-live runs as) and **leave** (who of the HR WORKS team is away this week). These

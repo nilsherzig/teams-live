@@ -34,6 +34,7 @@ function dashboardSources({ jira, opsgenie, hrworks, github }) {
     // GitHub pull requests, listed with the merge requests (read with the bot's token).
     github: github.isConfigured() ? () => github.listPullRequests() : null,
     sprint: jira.isConfigured() ? () => jira.getActiveSprintTasks() : null,
+    helpdesk: jira.isConfigured() && jira.helpdeskJql ? () => jira.getHelpdeskTickets() : null,
     // A ticket for the preview drawer, with what the sprint list leaves out (description, reporter, labels, dates).
     issue: jira.isConfigured()
       ? async (key) => {
@@ -234,6 +235,7 @@ async function main() {
   });
   const jira = new JiraClient({
     ...config.jira,
+    helpdeskJql: config.jira.helpdesk_jql,
     onAuthError: (err) => handleAuthError('Jira', err),
     onSuccess: () => handleServiceSuccess('Jira'),
   });

@@ -15,11 +15,12 @@ export class JiraHttpError extends Error {
 }
 
 export class JiraClient {
-  constructor({ url = '', token = '', boardId = '', project = 'CKS', onAuthError = null, onSuccess = null } = {}) {
+  constructor({ url = '', token = '', boardId = '', project = 'CKS', helpdeskJql = '', onAuthError = null, onSuccess = null } = {}) {
     this.baseUrl = (url || '').replace(/\/+$/, '');
     this.token = token || '';
     this.boardId = String(boardId || '').trim();
     this.project = String(project || 'CKS').trim();
+    this.helpdeskJql = String(helpdeskJql || '').trim();
     this.onAuthError = onAuthError;
     this.onSuccess = onSuccess;
     this.currentUser = null;
@@ -253,6 +254,31 @@ export class JiraClient {
       issueType: fields.issuetype?.name || 'Task',
       url: this.baseUrl ? `${this.baseUrl}/browse/${res.key}` : '',
     };
+  }
+
+  /**
+   * The tickets of the configured helpdesk query (`jira.helpdesk_jql`), in its order: the first 50, with the
+   * number of all of them.
+   */
+  async getHelpdeskTickets() {
+    const fields = 'summary,status,assignee,reporter,priority,created,updated';
+    const res = await this.request(`rest/api/2/search?jql=${encodeURIComponent(this.helpdeskJql)}&maxResults=50&fields=${fields}`);
+    const tickets = (res.issues || []).map((issue) => {
+      const f = issue.fields || {};
+      return {
+        key: issue.key,
+        summary: f.summary || '(No summary)',
+        status: f.status?.name || 'Unknown',
+        statusCategory: f.status?.statusCategory?.key || '',
+        assignee: f.assignee?.displayName || 'Unassigned',
+        reporter: f.reporter?.displayName || '',
+        priority: f.priority?.name || '',
+        created: f.created || '',
+        updated: f.updated || '',
+        url: this.baseUrl ? `${this.baseUrl}/browse/${issue.key}` : '',
+      };
+    });
+    return { total: Number(res.total) || tickets.length, tickets };
   }
 
   /**
