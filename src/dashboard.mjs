@@ -9,7 +9,7 @@
 // Data in, HTML out, plus two small GitLab reads (membership and one GraphQL query). Every value that reaches
 // the HTML goes through `escapeHtml`, every link through `safeLink` (GitLab host) or `webLink` (http(s) only).
 
-import { GITHUB_MARK, TANUKI, avatarImg, escapeHtml, safeLink } from './approve-page.mjs';
+import { GITHUB_MARK, avatarImg, escapeHtml, safeLink } from './approve-page.mjs';
 import { approvalBadge } from './approval-badges.mjs';
 import { SERVICE_ICONS } from './card-icons.mjs';
 import { ciStatusIcon, ciStatusInfo } from './cards.mjs';
@@ -404,14 +404,10 @@ function mergeButtonHtml(project, iid, sha) {
 /** The identity of a listed merge request or pull request: `group/app!12`, on GitHub `owner/repo#12`. */
 const mrKey = (mr) => `${mr.project}${mr.provider === 'github' ? '#' : '!'}${mr.iid}`;
 
-/** The mark telling which forge a row comes from, in front of its reference. */
-function forgeMark(github) {
-  return github
-    ? `<span class="forge forge-github" title="GitHub pull request">${GITHUB_MARK.replace('width="16" height="16"', 'width="13" height="13"')}GitHub</span>`
-    : `<span class="forge forge-gitlab" title="GitLab merge request">${TANUKI.replace('width="22" height="22"', 'width="13" height="13"')}GitLab</span>`;
-}
+/** The GitHub icon in front of a pull request's reference; GitLab is the usual forge and goes unmarked. */
+const GITHUB_BADGE = `<span class="forge" role="img" aria-label="GitHub pull request" title="GitHub pull request">${GITHUB_MARK.replace('width="16" height="16"', 'width="13" height="13"')}</span>`;
 
-function mrRow(mr, { username, host, avatars, now, merge, forges }) {
+function mrRow(mr, { username, host, avatars, now, merge }) {
   const github = mr.provider === 'github';
   const noun = github ? 'GitHub' : 'GitLab';
   const key = mrKey(mr);
@@ -437,8 +433,6 @@ function mrRow(mr, { username, host, avatars, now, merge, forges }) {
   const title = `${mr.draft ? '<span class="pill pill-draft">Draft</span>' : ''}${text}${open}`;
   const number = `${github ? '#' : '!'}${escapeHtml(mr.iid)}`;
   const ref = projectUrl ? `<a class="muted-link" href="${escapeHtml(projectUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(mr.project)}</a>${number}` : `${escapeHtml(mr.project)}${number}`;
-  // With both forges in one list every row says which one it is from.
-  const mark = forges ? forgeMark(github) : '';
   const attrs = github
     ? `<li class="mrrow mrrow-github" data-f="${filters.join(' ')}" data-key="${escapeHtml(key)}">` +
       '<span class="mrsel"></span>'
@@ -447,7 +441,7 @@ function mrRow(mr, { username, host, avatars, now, merge, forges }) {
   return (
     attrs +
     `${avatarImg(mr.author.name, avatars)}` +
-    `<div class="mrmain"><span class="t">${title}</span><span class="m">${(mr.issues || []).map((k) => `<button type="button" class="tchip" data-issue="${escapeHtml(k)}" title="Preview ${escapeHtml(k)}">${ICONS.ticket}${escapeHtml(k)}</button>`).join('')}${mark}<span>${ref}</span><span>· ${personRef(mr.author.name, avatars, { avatar: false })}</span><span>· ${escapeHtml(ago(mr.updatedAt, now))}</span></span>${warning}</div>` +
+    `<div class="mrmain"><span class="t">${title}</span><span class="m">${(mr.issues || []).map((k) => `<button type="button" class="tchip" data-issue="${escapeHtml(k)}" title="Preview ${escapeHtml(k)}">${ICONS.ticket}${escapeHtml(k)}</button>`).join('')}${github ? GITHUB_BADGE : ''}<span>${ref}</span><span>· ${personRef(mr.author.name, avatars, { avatar: false })}</span><span>· ${escapeHtml(ago(mr.updatedAt, now))}</span></span>${warning}</div>` +
     `<div class="mrside">${pipelineIcon(mr.pipeline)}${badge}${action}</div>` +
     '</li>'
   );
@@ -456,8 +450,7 @@ function mrRow(mr, { username, host, avatars, now, merge, forges }) {
 export function mrsSection(state, ctx) {
   if (state.error) return `<p class="empty">${escapeHtml(state.error)}</p>`;
   const mrs = state.items || [];
-  const forges = mrs.some((mr) => mr.provider === 'github');
-  const rows = mrs.map((mr) => mrRow(mr, { ...ctx, forges })).join('');
+  const rows = mrs.map((mr) => mrRow(mr, ctx)).join('');
   const empties = FILTERS.map(([k]) => `<li class="empty only-${k}">${k === 'review' ? 'Nothing waits for your review.' : k === 'mine' ? 'You have no open merge requests.' : 'No open merge requests.'}</li>`).join('');
   const bulkBar = `<div class="mrbulk" data-bulk hidden><b data-bulk-n></b><span class="sp"></span><button type="button" class="btn btn-secondary btn-sm" data-bulk-approve>${ICONS.thumb}Approve <span class="n" data-bulk-c></span></button><button type="button" class="btn btn-sm" data-bulk-merge>${ICONS.merge}Merge <span class="n" data-bulk-c></span></button><button type="button" class="btn btn-secondary btn-sm" data-bulk-clear>Clear</button></div>`;
   const warning = state.warning ? `<p class="empty">${escapeHtml(state.warning)}</p>` : '';
@@ -1539,7 +1532,7 @@ export const DASHBOARD_CSS = [
   '.mrrow{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;gap:.7rem;align-items:center;padding:.65rem 1rem;border-top:1px solid var(--line);transition:background .15s;animation:tl-rise .3s var(--ease) both}.mrrow:first-child{border-top:0}.mrrow:hover{background:var(--subtle)}',
   '.mrrow .av{margin:0;width:28px;height:28px}.mrmain{min-width:0}.mrmain .t{display:flex;align-items:center;gap:.35rem;font-weight:600;min-width:0}.mrmain .t .tt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.mrmain .t .pill{flex:none}.mr-ext{flex:none;display:grid;place-items:center;width:20px;height:20px;border-radius:4px;color:var(--muted);opacity:.55;transition:opacity .15s,background .15s,color .15s}.mr-ext .di{width:13px;height:13px}.mrrow:hover .mr-ext,.mr-ext:focus-visible{opacity:1}.mr-ext:hover{background:var(--subtle);color:var(--accent);text-decoration:none}.mrmain .m{font-size:.8rem;color:var(--muted);display:flex;flex-wrap:wrap;gap:.1rem .4rem}',
   '.muted-link{color:var(--muted)}.mrside{display:flex;gap:.6rem;align-items:center}',
-  '.forge{display:inline-flex;align-items:center;gap:.25rem;padding:0 .4rem;border:1px solid var(--line);border-radius:999px;font-size:.72rem;font-weight:600}.forge svg{width:12px;height:12px}.forge-github{background:var(--subtle)}.appr-off{display:inline-flex;cursor:not-allowed}.appr-line .appr-off{margin-left:auto}.appr-line .appr-why{flex-basis:100%}.appr-off .btn{opacity:.5;pointer-events:none}.appr-why{display:block;margin-top:.15rem;font-size:.75rem;color:var(--muted)}.mrmain .t a.tt{color:inherit}',
+  '.forge{display:inline-flex;align-items:center;align-self:center}.appr-off{display:inline-flex;cursor:not-allowed}.appr-line .appr-off{margin-left:auto}.appr-line .appr-why{flex-basis:100%}.appr-off .btn{opacity:.5;pointer-events:none}.appr-why{display:block;margin-top:.15rem;font-size:.75rem;color:var(--muted)}.mrmain .t a.tt{color:inherit}',
   '.dot{width:20px;height:20px;border-radius:50%;display:grid;place-items:center}.dot .di{width:12px;height:12px;stroke-width:2.6}.dot-ok{background:var(--ok-bg);color:var(--ok)}.dot-bad{background:var(--closed-bg);color:var(--closed)}.dot-run{background:var(--run-bg);color:var(--run)}.dot-idle{background:var(--draft-bg);color:var(--draft)}',
   '.ci-ic{display:block;flex:none}.ci-none{width:16px;height:16px;border-radius:50%;border:1.5px dashed var(--line-strong);flex:none}.appr-badge{display:block;flex:none;height:18px;width:auto}.side [hidden]{display:none!important}',
   '.col.drop-here{background:var(--run-bg);box-shadow:inset 0 0 0 2px var(--btn)}@media (hover:hover) and (pointer:fine){.tk[data-issue]{touch-action:none}}.tk[data-issue]{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}.tk.tk-armed{transform:scale(1.03);box-shadow:var(--shadow-lg);border-color:var(--focus)}.tk.moved{animation:tl-new 1.6s var(--ease)}',

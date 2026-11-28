@@ -46,7 +46,11 @@ test('normalizePullRequest: mapped logins are GitLab users, others never match o
 
 test('dashboard row: marked as GitHub, links out, no GitLab actions', () => {
   const html = mrsSection({ items: [normalizePullRequest(node())] }, { username: 'bob', host: 'gitlab.example.com', avatars: {}, now: Date.now(), merge: true });
-  assert.match(html, /forge-github/);
+  // The icon alone: its name is only the tooltip and the accessible label.
+  assert.match(html, /<span class="forge"[^>]*title="GitHub pull request"><svg[^>]*>.*?<\/svg><\/span>/);
+  // GitLab rows go unmarked, also in a mixed list.
+  const mixed = mrsSection({ items: [normalizePullRequest(node()), { ...normalizePullRequest(node({ number: 8 })), provider: undefined }] }, { username: 'bob', host: 'gitlab.example.com', avatars: {}, now: Date.now() });
+  assert.equal(mixed.match(/class="forge"/g).length, 1);
   assert.match(html, /example-org\/docs<\/a>#7/);
   assert.match(html, /href="https:\/\/github\.com\/example-org\/docs\/pull\/7"/);
   assert.doesNotMatch(html, /data-mr=|data-sel=|data-approve|data-merge/);
