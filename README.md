@@ -1,13 +1,12 @@
 # teams-live
 
-[![circus](https://build.brkn.lol/badge/teams-live.svg)](https://build.brkn.lol/badge/teams-live)
-
 <p align="center">
   <img src="cover.png" alt="teams-live cover" width="480">
 </p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0"></a>
+  <a href="https://build.brkn.lol/badge/teams-live"><img src="https://build.brkn.lol/badge/teams-live.svg" alt="circus"></a>
 </p>
 
 Real-time Microsoft Teams bot and watcher daemon integrated with GitLab, Jira, Confluence, and OpsGenie.
