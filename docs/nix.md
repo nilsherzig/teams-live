@@ -600,6 +600,9 @@ signed-in start page:
 - **Helpdesk** (Jira): the first 50 tickets of `jira.helpdesk_jql` with priority, assignee, age and status, read by
   the bot (cached, also across restarts, and refreshed in the background); a click opens the ticket panel. The card is on the overview and, with the sprint board, in the
   **Ticketing** view.
+- **Daily** (**Ticketing** view only): a picker of the HR WORKS team with photos and who is away today; picking a
+  person filters the Active sprint board to their tickets (HR WORKS and Jira names are matched word by word).
+  Not kept across page loads; **Only mine** clears it.
 - **Active sprint** (Jira), **alerts** and **on-call** (OpsGenie: who is on duty per queue and the visitor's own
   current or next shift from the schedules' timelines, four weeks ahead, matched by name), the **next meetings** (the
   Teams calendar of the account teams-live runs as) and **leave** (who of the HR WORKS team is away this week). These

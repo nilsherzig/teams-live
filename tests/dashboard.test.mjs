@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import { ApproveServer } from '../src/approve.mjs';
 import { liveScript } from '../src/approve-page.mjs';
 import { BATCH_APPROVAL_SCRIPT } from '../src/batch-approval-page.mjs';
-import { DEFAULT_LAYOUT, dashboardBody, alertDetail, diffsSection, issueDetail, DASHBOARD_CSS, absenceCalendar, mergeAbsences, teamLeaveSection, dashboardPeople, leaveSection, linkify, oncallSection, mergeButton, personDetail, personRef, mrDetail, sprintSection, NOTIFY_DEFAULTS, NOTIFY_KINDS, normalizeNotifySettings, wantsEvent, alertsSection, dashboardScript, defaultFilter, jiraWikiToHtml, markdownToHtml, isBotMr, meetingsSection, mrFilters, mrsSection, normalizeMr, notifyEvents, serviceWorkerScript, settingsSection, statsSection, webLink } from '../src/dashboard.mjs';
+import { DEFAULT_LAYOUT, dailySection, dashboardBody, alertDetail, diffsSection, issueDetail, DASHBOARD_CSS, absenceCalendar, mergeAbsences, teamLeaveSection, dashboardPeople, leaveSection, linkify, oncallSection, mergeButton, personDetail, personRef, mrDetail, sprintSection, NOTIFY_DEFAULTS, NOTIFY_KINDS, normalizeNotifySettings, wantsEvent, alertsSection, dashboardScript, defaultFilter, jiraWikiToHtml, markdownToHtml, isBotMr, meetingsSection, mrFilters, mrsSection, normalizeMr, notifyEvents, serviceWorkerScript, settingsSection, statsSection, webLink } from '../src/dashboard.mjs';
 
 // The signed-in dashboard: GitLab sign-in without a card link, only for members of the configured group,
 // merge requests read with the visitor's token, the bot's sources shown next to them, inline approvals sent once.
@@ -1290,4 +1290,26 @@ test('every view is an address: views, the merge request filter and the detail p
   assert.match(script, /history\.pushState/);
   assert.match(script, /addEventListener\('popstate',apply\)/);
   for (const k of ["'mr'", "'issue'", "'alert'", "q.set('f'"]) assert.ok(script.includes(k), k);
+});
+
+test('the Daily card: the HR WORKS team with who is away today, matched to the sprint assignees', () => {
+  const ctx = { avatars: {}, now: Date.parse('2026-11-25T10:00:00Z'), timeZone: 'Europe/Berlin' };
+  const leave = { data: {
+    team: ['Alice Example', 'Bob Example', 'Jürgen Muster'],
+    absences: [
+      { name: 'Alice Example', category: 'Vacation', startDate: '2026-11-24', endDate: '2026-11-27' },
+      { name: 'Bob Example', category: 'Sick', startDate: '2026-11-30', endDate: '2026-11-30' },
+    ],
+  } };
+  const sprint = { data: { todo: [{ key: 'ABC-1', summary: 's', assignee: 'Muster, Juergen (extern)' }, { key: 'ABC-2', summary: 's', assignee: 'Jane Example' }], inProgress: [], inReview: [] } };
+  const html = dailySection(leave, sprint, ctx);
+  assert.match(html, /data-daily-to="Alice Example"[^>]*class="away away-leave"[\s\S]*?Vacation · until Fri 27 Nov/);
+  assert.match(html, /data-daily-to="Bob Example" data-names="\[&quot;Bob Example&quot;\]"><img/, 'not away today, no tickets');
+  assert.doesNotMatch(html, /Sick/, 'a later absence is not shown');
+  assert.match(html, /data-daily-to="Jürgen Muster" data-names="\[&quot;Muster, Juergen \(extern\)&quot;\]"/);
+  assert.doesNotMatch(html, /Jane Example/);
+  assert.match(dailySection({ off: true }, sprint, ctx), /HR WORKS is not configured/);
+  assert.match(dailySection({ pending: true }, sprint, ctx), /Reading HR WORKS/);
+  assert.match(sprintSection(sprint, ctx), /data-assignee="Jane Example"/);
+  assert.match(dashboardScript('/dashboard'), /function dailyApply/);
 });

@@ -2394,6 +2394,7 @@ export class ApproveServer {
   async dashboardCtx(session, data) {
     const names = new Set();
     for (const mr of data.mrs.items || []) names.add(mr.author.name);
+    for (const n of data.leave?.data?.team || []) names.add(n);
     for (const t of data.helpdesk?.data?.tickets || []) if (t.assignee) names.add(t.assignee);
     for (const k of ['todo', 'inProgress', 'inReview']) for (const t of data.sprint.data?.[k] || []) if (t.assignee) names.add(t.assignee);
     if (this.avatarWarm && names.size) {
