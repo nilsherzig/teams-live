@@ -1,5 +1,7 @@
 # teams-live
 
+[![circus](https://build.brkn.lol/badge/teams-live.svg)](https://build.brkn.lol/badge/teams-live)
+
 <p align="center">
   <img src="cover.png" alt="teams-live cover" width="480">
 </p>
