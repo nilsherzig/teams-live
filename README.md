@@ -7,7 +7,6 @@
 </p>
 
 <p align="center">
-  <a href="https://nixbot.brkn.lol/repos/github/pschmitt/teams-live"><img src="https://nixbot.brkn.lol/repos/github/pschmitt/teams-live/badge.svg?branch=main" alt="nixbot"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0"></a>
 </p>
 
