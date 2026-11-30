@@ -602,7 +602,8 @@ signed-in start page:
   **Ticketing** view.
 - **Daily** (**Ticketing** view only): a picker of the HR WORKS team with photos and who is away today; picking a
   person filters the Active sprint board to their tickets (HR WORKS and Jira names are matched word by word).
-  Not kept across page loads; **Only mine** clears it.
+  **Only mine** is the same filter as picking yourself (and, like it, kept in the browser); another person's
+  selection is not kept across page loads.
 - **Active sprint** (Jira), **alerts** and **on-call** (OpsGenie: who is on duty per queue and the visitor's own
   current or next shift from the schedules' timelines, four weeks ahead, matched by name), the **next meetings** (the
   Teams calendar of the account teams-live runs as) and **leave** (who of the HR WORKS team is away this week). These

@@ -1317,3 +1317,15 @@ test('the Daily card: the HR WORKS team with who is away today, matched to the s
 test('the Daily card sits above its neighbours, below the sticky header and its account menu', () => {
   assert.match(DASHBOARD_CSS, /\.box-daily\{overflow:visible!important;z-index:7\}/);
 });
+
+test('"Only mine" and picking yourself in the Daily card are one filter', () => {
+  const ctx = { name: 'Alice Example', avatars: {}, now: Date.parse('2026-11-25T10:00:00Z'), timeZone: 'Europe/Berlin' };
+  const sprint = { data: { todo: [{ key: 'ABC-1', summary: 's', assignee: 'Example, Alice' }], inProgress: [], inReview: [] } };
+  const html = dailySection({ data: { team: ['Alice Example', 'Bob Example'], absences: [] } }, sprint, ctx);
+  assert.match(html, /data-me data-daily-to="Alice Example"/);
+  assert.equal((html.match(/data-me /g) || []).length, 1);
+  assert.match(sprintSection(sprint, ctx), /<li class="tk mine"/, 'matched like the picker matches names');
+  const script = dashboardScript('/dashboard');
+  assert.match(script, /mine\?o\.hasAttribute\('data-me'\)/);
+  assert.match(script, /sprintmine\(me\)/);
+});
