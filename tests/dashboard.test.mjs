@@ -1313,3 +1313,7 @@ test('the Daily card: the HR WORKS team with who is away today, matched to the s
   assert.match(sprintSection(sprint, ctx), /data-assignee="Jane Example"/);
   assert.match(dashboardScript('/dashboard'), /function dailyApply/);
 });
+
+test('the Daily card sits above its neighbours, below the sticky header and its account menu', () => {
+  assert.match(DASHBOARD_CSS, /\.box-daily\{overflow:visible!important;z-index:7\}/);
+});
