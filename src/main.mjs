@@ -29,18 +29,24 @@ const log = createLogger('main');
  * What the dashboard shows besides the merge requests, read by the bot with its own accounts: the active sprint,
  * the open alerts with who is on duty, and the rest of the week's meetings (declined ones left out).
  */
-function dashboardSources({ jira, opsgenie, hrworks, github }) {
+function dashboardSources({ jira: sharedJira, opsgenie: sharedOpsgenie, hrworks, github }) {
+  // Each source gets the visitor's own keys (`{jira, opsgenie}`, from their browser, for this request only) when
+  // they brought some; without them the shared accounts are used. The keys are never kept.
+  const jira = sharedJira;
+  const opsgenie = sharedOpsgenie;
+  const jiraFor = (keys) => sharedJira.as(keys?.jira);
+  const opsgenieFor = (keys) => sharedOpsgenie.as(keys?.opsgenie);
   return {
     // GitHub pull requests, listed with the merge requests (read with the bot's token).
     github: github.isConfigured() ? () => github.listPullRequests() : null,
     githubPr: github.isConfigured() ? (project, number) => github.getPullRequest(project, number) : null,
-    sprint: jira.isConfigured() ? () => jira.getActiveSprintTasks() : null,
-    helpdesk: jira.isConfigured() && jira.helpdeskJql ? () => jira.cachedHelpdeskTickets() : null,
+    sprint: jira.isConfigured() ? (keys) => jiraFor(keys).getActiveSprintTasks() : null,
+    helpdesk: jira.isConfigured() && jira.helpdeskJql ? (keys) => jiraFor(keys).cachedHelpdeskTickets() : null,
     // A ticket for the preview drawer, with what the sprint list leaves out (description, reporter, labels, dates).
     issue: jira.isConfigured()
-      ? async (key) => {
+      ? async (key, keys) => {
           const fields = 'summary,status,assignee,reporter,priority,issuetype,description,labels,created,updated';
-          const res = await jira.request(`rest/api/2/issue/${encodeURIComponent(key)}?fields=${fields}`, { resource: true });
+          const res = await jiraFor(keys).request(`rest/api/2/issue/${encodeURIComponent(key)}?fields=${fields}`, { resource: true });
           const f = res.fields || {};
           return {
             key: res.key,
@@ -62,8 +68,8 @@ function dashboardSources({ jira, opsgenie, hrworks, github }) {
     // The tickets a merge request names in its branch or title (the same rules as the cards).
     // The merge requests a ticket links explicitly in Jira (remote links to GitLab merge requests).
     issueLinks: jira.isConfigured()
-      ? async (key) => {
-          const links = (await jira.request(`rest/api/2/issue/${encodeURIComponent(key)}/remotelink`, { resource: true })) || [];
+      ? async (key, keys) => {
+          const links = (await jiraFor(keys).request(`rest/api/2/issue/${encodeURIComponent(key)}/remotelink`, { resource: true })) || [];
           return (Array.isArray(links) ? links : [])
             .map((l) => ({ url: String(l.object?.url || ''), title: String(l.object?.title || '') }))
             .filter((l) => /\/-\/merge_requests\/\d+/.test(l.url));
@@ -72,37 +78,38 @@ function dashboardSources({ jira, opsgenie, hrworks, github }) {
     // The tickets a merge request's description names, for the detail panel.
     issueRefs: jira.isConfigured() ? (text) => jira.findIssueKeys(text) : null,
     issueKeys: jira.isConfigured() ? (mr) => jira.findAssociatedIssues({ title: mr.title, source_branch: mr.source, author: mr.author }).map((i) => i.key) : null,
-    alert: opsgenie.isConfigured() ? (id) => opsgenie.getAlert(id) : null,
+    alert: opsgenie.isConfigured() ? (id, keys) => opsgenieFor(keys).getAlert(id) : null,
     // Acknowledge or close an alert from the dashboard, noting who asked.
-    alertAction: opsgenie.isConfigured() ? (id, action, opts) => opsgenie.alertAction(id, action, opts) : null,
+    alertAction: opsgenie.isConfigured() ? (id, action, opts, keys) => opsgenieFor(keys).alertAction(id, action, opts) : null,
     // Moves a sprint ticket to a board column with the Jira transition that leads there: the target status's
     // category (to do, in progress) or, for review, a target status named like it. Returns the new status name.
     move: jira.isConfigured()
-      ? async (key, column) => {
+      ? async (key, column, keys) => {
+          const j = jiraFor(keys);
           const path = `rest/api/2/issue/${encodeURIComponent(key)}/transitions`;
-          const { transitions = [] } = (await jira.request(path, { resource: true })) || {};
+          const { transitions = [] } = (await j.request(path, { resource: true })) || {};
           const isReview = (t) => /review/i.test(t.to?.name || t.name || '');
           const pick = transitions.find((t) =>
             column === 'inReview' ? isReview(t) : column === 'inProgress' ? t.to?.statusCategory?.key === 'indeterminate' && !isReview(t) : t.to?.statusCategory?.key === 'new',
           );
           if (!pick) throw Object.assign(new Error('Jira offers no transition to that column for this ticket.'), { userFacing: true });
-          await jira.request(path, { method: 'POST', body: { transition: { id: pick.id } }, resource: true });
+          await j.request(path, { method: 'POST', body: { transition: { id: pick.id } }, resource: true });
           return pick.to?.name || pick.name;
         }
       : null,
     // Ranks a sprint ticket directly above `before` or below `after` (Jira Software's board order).
     rank: jira.isConfigured()
-      ? async (key, { before, after }) => {
+      ? async (key, { before, after }, keys) => {
           const body = { issues: [key], ...(before ? { rankBeforeIssue: before } : { rankAfterIssue: after }) };
-          const res = await jira.request('rest/agile/1.0/issue/rank', { method: 'PUT', body, resource: true });
+          const res = await jiraFor(keys).request('rest/agile/1.0/issue/rank', { method: 'PUT', body, resource: true });
           const bad = (res?.entries || []).find((e) => e.status >= 400);
           if (bad) throw new Error((bad.errors || []).join(' ') || `HTTP ${bad.status}`);
         }
       : null,
     alerts: opsgenie.isConfigured()
-      ? async () => {
-          const r = await opsgenie.getAllOpenAlerts();
-          if (r.onCallError && r.supportError) throw new Error(r.onCallError);
+      ? async (keys) => {
+          const r = await opsgenieFor(keys).getAllOpenAlerts();
+          if (r.onCallError && (r.supportError || keys?.opsgenie)) throw new Error(r.onCallError);
           return {
             alerts: [...r.onCallAlerts, ...r.supportAlerts],
             // Each person with the address OpsGenie knows: the dashboard finds their Teams photo by it.

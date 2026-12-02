@@ -46,6 +46,24 @@ export class OpsGenieClient {
     return Boolean(this.onCallKey || this.supportKey || this.edgeKey);
   }
 
+  /**
+   * This client with a visitor's own API key, for the length of one request. The alerts, one alert and the
+   * acknowledge/close actions use only that key (so OpsGenie records who did it); who is on duty still comes from
+   * the schedules' shared keys. Nothing is kept: the key lives in the returned object only, and a refused key
+   * raises no service-wide alarm.
+   */
+  as(key) {
+    if (!key) return this;
+    const own = Object.create(this);
+    Object.assign(own, { personalKey: String(key), onAuthError: null, onSuccess: null });
+    return own;
+  }
+
+  /** The keys alerts are read and changed with: the visitor's own, else the shared ones. */
+  alertKeys() {
+    return this.personalKey ? [this.personalKey] : [this.onCallKey, this.supportKey, this.edgeKey].filter(Boolean);
+  }
+
   alertUrl(alert) {
     const id = alert.id || alert.tinyId;
     return `${this.webBaseUrl}/alert/detail/${id}/details`;
@@ -103,7 +121,7 @@ export class OpsGenieClient {
    */
   async alertAction(identifier, action, { user = '', note = '' } = {}) {
     if (!identifier || !['acknowledge', 'close'].includes(action)) throw new Error('invalid alert action');
-    const keys = [this.onCallKey, this.supportKey, this.edgeKey].filter(Boolean);
+    const keys = this.alertKeys();
     if (!keys.length) throw new Error('OpsGenie is not configured (missing API keys)');
     let last = null;
     for (const key of keys) {
@@ -137,7 +155,7 @@ export class OpsGenieClient {
 
   async getAlert(identifier) {
     if (!identifier) throw new Error('Alert identifier is required');
-    const keys = [this.onCallKey, this.supportKey, this.edgeKey].filter(Boolean);
+    const keys = this.alertKeys();
     if (keys.length === 0) throw new Error('OpsGenie is not configured (missing API keys)');
 
     let lastError = null;
@@ -304,9 +322,11 @@ export class OpsGenieClient {
   }
 
   async getAllOpenAlerts() {
+    // A visitor's own key sees all their alerts in one list (it is no queue's key); the schedules stay with the shared keys.
+    const own = this.personalKey;
     const [onCallRes, supportRes, onCallDutyRes, supportDutyRes, onCallShiftsRes, supportShiftsRes] = await Promise.allSettled([
-      this.fetchQueueAlerts(this.onCallKey, 'On-Call'),
-      this.fetchQueueAlerts(this.supportKey, 'Support'),
+      this.fetchQueueAlerts(own || this.onCallKey, own ? 'OpsGenie' : 'On-Call'),
+      own ? Promise.resolve([]) : this.fetchQueueAlerts(this.supportKey, 'Support'),
       this.fetchOnDuty(this.onCallKey, this.onCallScheduleId),
       this.fetchOnDuty(this.supportKey, this.supportScheduleId),
       this.fetchShifts(this.onCallKey, this.onCallScheduleId),

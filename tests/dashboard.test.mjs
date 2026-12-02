@@ -1352,3 +1352,37 @@ test('the on-call card runs shifts of one queue together when only a weekend lie
   assert.match(html, /on duty now<\/b> · Support until Fri 11 Dec/, 'the stretch ends after the second week');
   assert.match(html, /Your next shift<\/b> · Support · Mon 21 Dec/, 'the next shift is the one after it');
 });
+
+test('personal Jira and OpsGenie keys: used for that request only, cached apart from the shared account, never echoed', async () => {
+  const seen = [];
+  const sources = {
+    sprint: async (keys) => {
+      seen.push(keys ? { ...keys } : null);
+      if (keys?.jira === 'bad-token-0000') throw Object.assign(new Error('Jira HTTP 401: nope'), { status: 401 });
+      return { total: 1, todo: [{ key: 'ABC-1', summary: keys?.jira ? 'Seen with my key' : 'Seen with the shared account', assignee: 'Alice Example', status: 'To Do', url: '' }], inProgress: [], inReview: [] };
+    },
+  };
+  await withDashboard({ sources }, async ({ base }) => {
+    const { cookie } = await signIn(base);
+    const get = async (headers = {}) => {
+      const r = await fetch(`${base}/approve/dashboard/data`, { headers: { Cookie: cookie, ...headers } });
+      return { status: r.status, text: await r.text() };
+    };
+    const shared = await get();
+    assert.match(shared.text, /Seen with the shared account/);
+    assert.deepEqual(seen.at(-1), null, 'no keys without a header');
+    const mine = await get({ 'X-TL-Jira-Key': 'my-personal-token-1234' });
+    assert.match(mine.text, /Seen with my key/);
+    assert.deepEqual(seen.at(-1), { jira: 'my-personal-token-1234' });
+    assert.doesNotMatch(mine.text, /my-personal-token-1234/, 'the key is never sent back');
+    const again = await get();
+    assert.match(again.text, /Seen with the shared account/, 'the shared answer was not replaced by the personal one');
+    const before = seen.length;
+    await get({ 'X-TL-Jira-Key': 'my-personal-token-1234' });
+    assert.equal(seen.length, before, 'the same key is answered from its own cache');
+    const junk = await get({ 'X-TL-Jira-Key': 'no spaces allowed' });
+    assert.match(junk.text, /Seen with the shared account/, 'a malformed key is ignored');
+    const bad = await get({ 'X-TL-Jira-Key': 'bad-token-0000' });
+    assert.match(bad.text, /your own Jira key was refused/);
+  });
+});

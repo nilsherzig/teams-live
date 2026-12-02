@@ -45,6 +45,18 @@ export class JiraClient {
   }
 
   /**
+   * This client with a visitor's own token, for the length of one request: same server and board, but its own
+   * (empty) caches, nothing written to disk, and no service-wide alarm when the token is refused. The token lives
+   * only in the returned object, which is dropped with the request.
+   */
+  as(token) {
+    if (!token) return this;
+    const own = Object.create(this);
+    Object.assign(own, { token: String(token), helpdeskCacheFile: null, helpdesk: null, helpdeskLoading: null, projects: null, currentUser: null, onAuthError: null, onSuccess: null });
+    return own;
+  }
+
+  /**
    * Finds Jira issue links in text (browse URLs, RapidBoard/selectedIssue URLs, project issue URLs).
    */
   findIssueLinks(text, { allowQuotes = false } = {}) {

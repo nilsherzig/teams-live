@@ -118,6 +118,8 @@ const MAX_DASH_SESSIONS = 200;
 const DASH_DATA_CACHE_MS = 20_000;
 const DASH_SOURCE_CACHE_MS = 60_000;
 const DASH_SOURCES = { sprint: 'Jira', helpdesk: 'Jira', alerts: 'OpsGenie', meetings: 'the calendar', leave: 'HR WORKS' };
+// Which sources a visitor's own key changes (the rest are read with the shared accounts only).
+const DASH_SOURCE_SERVICE = { sprint: 'jira', helpdesk: 'jira', alerts: 'opsgenie' };
 // Push notifications: how often the server looks for new events of the subscribed browsers, how many browsers
 // one person and everyone together may subscribe, how long a seen event is remembered after it disappeared.
 const PUSH_POLL_MS = 60_000;
@@ -746,6 +748,10 @@ export class ApproveServer {
     // The last settled answer of each slow source (HR WORKS): the page never waits for those.
     this.dashSourceSettled = new Map();
     this.dashSourceCache = new Map();
+    // Visitors may bring their own Jira / OpsGenie keys. They live in the visitor's browser and arrive with each
+    // request; they are used for that request and never stored, logged or written anywhere. Data read with one is
+    // cached in memory only, under a name made with this per-process secret (the key cannot be got back from it).
+    this.byoSecret = crypto.randomBytes(32);
     this.dashboardScript = dashboardScript(this.dashPath);
     this.dashboardWorker = serviceWorkerScript(this.dashPath);
     this.dashboardHash = `sha256-${crypto.createHash('sha256').update(this.dashboardScript).digest('base64')}`;
@@ -811,7 +817,7 @@ export class ApproveServer {
     return new Promise((resolve, reject) => {
       const srv = http.createServer((req, res) => {
         const theme = parseCookies(req.headers.cookie).tl_theme;
-        this.requestContext.run({ user: this.rememberedUser(req), theme: theme === 'dark' || theme === 'light' ? theme : '' }, () => {
+        this.requestContext.run({ user: this.rememberedUser(req), theme: theme === 'dark' || theme === 'light' ? theme : '', keys: this.byoKeysOf(req) }, () => {
           this.handle(req, res).catch((err) => {
             log(`Unhandled error: ${err.message}`);
             if (!res.headersSent) this.send(res, 500, this.page('Error', '<p>Something went wrong. Nothing was approved.</p>', { tone: 'error' }));
@@ -1511,8 +1517,7 @@ export class ApproveServer {
         .catch((err) => {
           log(`Dashboard session of ${s.user.username} ended: ${err.message}`);
           this.dashSessions.delete(key);
-          this.dashData.delete(key);
-          this.dashDataDone.delete(key);
+          this.dropData(key);
           this.dropPushSubs((sub) => sub.session === key);
           return false;
         })
@@ -1839,8 +1844,7 @@ export class ApproveServer {
       const parsed = await this.postForm(req);
       if (session && parsed.form && this.csrf.verify(parsed.form.get('csrf'), session.sid, 'dashboard', `who=${session.user.username}`)) {
         this.dashSessions.delete(sha256Hex(session.sid));
-        this.dashData.delete(sha256Hex(session.sid));
-        this.dashDataDone.delete(sha256Hex(session.sid));
+        this.dropData(sha256Hex(session.sid));
         this.saveDashSessions();
         this.dropPushSubs((sub) => sub.session === sha256Hex(session.sid));
       }
@@ -1923,6 +1927,47 @@ export class ApproveServer {
    * A source the dashboard never waits for (HR WORKS answers in tens of seconds, or not at all): its last settled
    * answer right away, `{pending: true}` before the first one. A refresh runs in the background.
    */
+  /** The personal keys a request brings (`{jira, opsgenie}`, only well-formed ones). Never stored or logged. */
+  byoKeysOf(req) {
+    const out = {};
+    for (const [service, header] of [['jira', 'x-tl-jira-key'], ['opsgenie', 'x-tl-opsgenie-key']]) {
+      const v = req.headers?.[header];
+      if (typeof v === 'string' && /^[\x21-\x7e]{8,512}$/.test(v)) out[service] = v;
+    }
+    return out;
+  }
+
+  /** The personal keys of the request being handled. */
+  byoKeys() {
+    return this.requestContext.getStore()?.keys || {};
+  }
+
+  /** A short in-memory name for the personal keys of these services in the current request ('' without any). */
+  byoFp(services) {
+    const keys = this.byoKeys();
+    const used = services.filter((svc) => keys[svc]);
+    if (!used.length) return '';
+    const mac = crypto.createHmac('sha256', this.byoSecret);
+    for (const svc of used) mac.update(`${svc}\0${keys[svc]}\0`);
+    return mac.digest('hex').slice(0, 12);
+  }
+
+  /** The cache name of a visitor's dashboard data: their own, separate for every set of personal keys. */
+  dataKey(session) {
+    const fp = this.byoFp(['jira', 'opsgenie']);
+    return `${session.key || sha256Hex(session.sid)}${fp ? `:${fp}` : ''}`;
+  }
+
+  /** Forgets a visitor's dashboard data, whichever personal keys it was read with. */
+  dropData(base) {
+    for (const map of [this.dashData, this.dashDataDone]) for (const k of [...map.keys()]) if (k === base || k.startsWith(`${base}:`)) map.delete(k);
+  }
+
+  /** Forgets a source's cached answers, the shared one and those read with personal keys. */
+  dropSource(name) {
+    for (const k of [...this.dashSourceCache.keys()]) if (k === name || k.startsWith(`${name}~`)) this.dashSourceCache.delete(k);
+  }
+
   dashSourceNow(name) {
     const read = this.dashSource(name, { retryMs: 120_000 });
     read.then((r) => this.dashSourceSettled.set(name, r)).catch(() => {});
@@ -1938,19 +1983,28 @@ export class ApproveServer {
     const fn = this.dashboard.sources?.[name];
     if (typeof fn !== 'function') return Promise.resolve({ error: `${DASH_SOURCES[name]} is not configured.` });
     const now = this.now();
-    const hit = this.dashSourceCache.get(name);
+    // A source read with the visitor's own key is cached under its own name, never shared.
+    const service = DASH_SOURCE_SERVICE[name];
+    const fp = service ? this.byoFp([service]) : '';
+    const keys = fp ? this.byoKeys() : undefined;
+    const cacheKey = fp ? `${name}~${fp}` : name;
+    const hit = this.dashSourceCache.get(cacheKey);
     if (hit && now - hit.at < DASH_SOURCE_CACHE_MS) return hit.promise;
     const promise = Promise.resolve()
-      .then(fn)
+      .then(() => fn(keys))
       .then((data) => ({ data }))
       .catch((err) => {
         log(`Dashboard could not read ${name}: ${err.message}`);
-        if (this.dashSourceCache.get(name) === entry) this.dashSourceCache.set(name, { ...entry, at: now - DASH_SOURCE_CACHE_MS + retryMs });
+        if (fp && (err.status === 401 || err.status === 403 || /HTTP (401|403)\b/.test(err.message))) {
+          this.dashSourceCache.delete(cacheKey);
+          return { error: `${DASH_SOURCES[name]}: your own ${service === 'jira' ? 'Jira' : 'OpsGenie'} key was refused. Check it in Settings.` };
+        }
+        if (this.dashSourceCache.get(cacheKey) === entry) this.dashSourceCache.set(cacheKey, { ...entry, at: now - DASH_SOURCE_CACHE_MS + retryMs });
         return hit?.ok ? hit.promise : { error: `Could not read ${DASH_SOURCES[name]} right now.` };
       });
     const entry = { at: now, promise, ok: false };
     promise.then((r) => { if (r.data !== undefined) entry.ok = true; });
-    this.dashSourceCache.set(name, entry);
+    this.dashSourceCache.set(cacheKey, entry);
     return promise;
   }
 
@@ -1986,19 +2040,19 @@ export class ApproveServer {
     let status = '';
     try {
       if (from !== column) {
-        status = (await this.withLock(`jira:${key}`, () => fn(key, column))) || labels[column];
+        status = (await this.withLock(`jira:${key}`, () => fn(key, column, this.byoKeys()))) || labels[column];
         log(`Dashboard: ${session.user.username} moved ${key} to ${status}`);
       }
     } catch (err) {
       log(`Dashboard: moving ${key} for ${session.user.username} failed: ${err.message}`);
       return answer('failed', err.userFacing ? `${key}: ${err.message} Nothing was changed.` : `Jira did not move ${key}. Reload the board to see its current state.`);
     } finally {
-      this.dashSourceCache.delete('sprint');
+      this.dropSource('sprint');
       this.dashData.clear();
     }
     if (!reorder) return answer('moved', `${key} moved to ${status}.`);
     try {
-      await this.withLock(`jira:${key}`, () => rank(key, before ? { before } : { after }));
+      await this.withLock(`jira:${key}`, () => rank(key, before ? { before } : { after }, this.byoKeys()));
       log(`Dashboard: ${session.user.username} ranked ${key} ${before ? `above ${before}` : `below ${after}`}`);
       return answer('moved', status ? `${key} moved to ${status}.` : `${key} ranked ${before ? `above ${before}` : `below ${after}`}.`);
     } catch (err) {
@@ -2006,7 +2060,7 @@ export class ApproveServer {
       if (status) return answer('moved', `${key} moved to ${status}, but Jira kept its old order.`);
       return answer('failed', `Jira did not reorder ${key}. Reload the board to see its current order.`);
     } finally {
-      this.dashSourceCache.delete('sprint');
+      this.dropSource('sprint');
       this.dashData.clear();
     }
   }
@@ -2119,7 +2173,7 @@ export class ApproveServer {
    * Only an item the known data does not have (it may have just appeared) waits for fresh data.
    */
   async dashboardDataFor(session, listed) {
-    const key = session.key || sha256Hex(session.sid);
+    const key = this.dataKey(session);
     // The last data that finished loading first: a refresh in flight must not hold the panel up.
     const done = this.dashDataDone.get(key);
     if (done && listed(done)) return done;
@@ -2174,7 +2228,9 @@ export class ApproveServer {
    * entry per merge request, open ones first; those on the dashboard open their own panel. Cached for a minute.
    */
   async issueMrs(session, data, key) {
-    const cacheKey = `issuemrs:${sha256Hex(session.sid)}:${key}`;
+    const fp = this.byoFp(['jira']);
+    const keys = fp ? this.byoKeys() : undefined;
+    const cacheKey = `issuemrs:${sha256Hex(session.sid)}:${key}${fp ? `~${fp}` : ''}`;
     const now = this.now();
     const hit = this.dashSourceCache.get(cacheKey);
     if (hit && now - hit.at < 600_000) return hit.promise;
@@ -2182,7 +2238,7 @@ export class ApproveServer {
       const listed = (data.mrs.items || []).filter((mr) => (mr.issues || []).includes(key));
       const [found, links] = await Promise.all([
         searchIssueMrs(this.gitlabHost, session.accessToken, this.dashboard.group, key).catch(() => []),
-        Promise.resolve().then(() => this.dashboard.sources?.issueLinks?.(key) || []).catch(() => []),
+        Promise.resolve().then(() => this.dashboard.sources?.issueLinks?.(key, keys) || []).catch(() => []),
       ]);
       const byUrl = new Map();
       const norm = (u) => String(u || '').toLowerCase().replace(/[#?].*$/, '').replace(/\/+$/, '');
@@ -2208,11 +2264,13 @@ export class ApproveServer {
    */
   detailItem(kind, id) {
     const fn = this.dashboard.sources?.[kind];
-    const key = `${kind}:${id}`;
+    const fp = this.byoFp([kind === 'issue' ? 'jira' : 'opsgenie']);
+    const keys = fp ? this.byoKeys() : undefined;
+    const key = `${kind}:${id}${fp ? `~${fp}` : ''}`;
     const now = this.now();
     const hit = this.dashSourceCache.get(key);
     const refresh = () => {
-      const entry = { at: this.now(), promise: Promise.resolve().then(() => fn(id)) };
+      const entry = { at: this.now(), promise: Promise.resolve().then(() => fn(id, keys)) };
       entry.promise.then((v) => { entry.value = v; }).catch(() => {});
       return entry;
     };
@@ -2351,7 +2409,7 @@ export class ApproveServer {
 
   /** Everything the dashboard shows, for one visitor (their merge requests are read with their token). */
   dashboardData(session) {
-    const key = session.key || sha256Hex(session.sid);
+    const key = this.dataKey(session);
     const now = this.now();
     const hit = this.dashData.get(key);
     if (hit && now - hit.at < DASH_DATA_CACHE_MS) return hit.promise;
@@ -2474,7 +2532,7 @@ export class ApproveServer {
         if (sent.title === 'Outcome unknown') return ['unknown', `GitLab did not confirm the approval of ${ref}. Check it in GitLab before retrying.`];
         return ['failed', `GitLab rejected the approval of ${ref}. Nothing was approved.`];
       });
-      this.dashData.delete(sha256Hex(session.sid));
+      this.dropData(sha256Hex(session.sid));
       // The detail panel of this merge request was cached before the approval ("0 of 1 Approvals").
       this.dashSourceCache.delete(`mr:${sha256Hex(session.sid)}:${ref}`);
       return answer(outcome[0], outcome[1]);
@@ -2534,7 +2592,7 @@ export class ApproveServer {
         if (mr?.state === 'opened' && rejected) return ['failed', `GitLab rejected the merge of ${ref} (HTTP ${status}). It is still open; nothing was merged.`];
         return ['unknown', `GitLab did not confirm the merge of ${ref}. Check it in GitLab before retrying.`];
       });
-      this.dashData.delete(sha256Hex(session.sid));
+      this.dropData(sha256Hex(session.sid));
       this.dashSourceCache.delete(`mr:${sha256Hex(session.sid)}:${ref}`);
       return answer(outcome[0], outcome[1]);
     } catch {
@@ -2564,11 +2622,11 @@ export class ApproveServer {
     const who = session.user.name || session.user.username;
     const label = action === 'close' ? 'Closed' : 'Acknowledged';
     try {
-      const r = await fn(id, action, { user: who, note: `${label} from the teams-live dashboard by ${who}.` });
+      const r = await fn(id, action, { user: who, note: `${label} from the teams-live dashboard by ${who}.` }, this.byoKeys());
       log(`Dashboard: ${session.user.username} asked to ${action} OpsGenie alert ${alert?.tinyId || id}: ${r.status}`);
       // The alert list changes: read it again on the next refresh.
-      this.dashSourceCache.delete('alerts');
-      this.dashSourceCache.delete(`alert:${id}`);
+      this.dropSource('alerts');
+      this.dropSource(`alert:${id}`);
       for (const k of this.dashData.keys()) this.dashData.delete(k);
       const name = alert?.tinyId ? `#${alert.tinyId}` : 'the alert';
       if (r.status === 'done') return answer('done', `${label} ${name}.`);
