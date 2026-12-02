@@ -238,7 +238,7 @@ export function diffsSection(diffs, url, { forge = 'GitLab', filesPath = '/diffs
   const picker = `<div class="dpick" data-diff-pick><button type="button" class="dpick-btn" data-diff-open aria-haspopup="listbox" aria-expanded="false" aria-label="File"><span class="dpick-cur" data-diff-cur>${fileHtml(files[0])}</span>${ICONS.down}</button><ul class="dpick-list" role="listbox" data-diff-list hidden>${files.map((f, i) => `<li role="option" tabindex="-1" data-diff-to="${i}" aria-selected="${i === 0}">${fileHtml(f)}</li>`).join('')}</ul></div>`;
   const nav = files.length > 1 ? `<button type="button" class="tool" data-diff-step="-1" aria-label="Previous file" title="Previous file">‹</button><button type="button" class="tool" data-diff-step="1" aria-label="Next file" title="Next file">›</button>` : '';
   const panes = files
-    .map((f, i) => `<div class="dpane" data-diff-pane="${i}"${i ? ' hidden' : ''}><div class="dpath"><span class="dpname">${escapeHtml(f.path)}</span>${f.tag ? `<span class="dtag">${f.tag}</span>` : ''}<span class="dstat"><span class="dadd">+${f.add}</span><span class="ddel">−${f.del}</span></span></div>${f.body}</div>`)
+    .map((f, i) => `<div class="dpane" data-diff-pane="${i}"${i ? ' hidden' : ''}>${f.body}</div>`)
     .join('');
   const more = diffs.length > MAX_DIFF_FILES ? `<p class="note">${diffs.length - MAX_DIFF_FILES} more file(s)${url ? ` in <a href="${escapeHtml(url)}${filesPath}" target="_blank" rel="noopener noreferrer">${forge}</a>` : ''}.</p>` : '';
   const head = `<h3 class="dsub">Changes <span class="dsum">${diffs.length} file${diffs.length === 1 ? '' : 's'} · <span class="dadd">+${addAll}</span> <span class="ddel">−${delAll}</span></span></h3>`;

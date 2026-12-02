@@ -418,7 +418,7 @@ test('merge request panel: the pipeline and its stages on one row, the diff of e
   assert.match(html, /data-diff-step="1"/);
   assert.match(html, /<div class="dpick" data-diff-pick><button type="button" class="dpick-btn" data-diff-open aria-haspopup="listbox" aria-expanded="false" aria-label="File"><span class="dpick-cur" data-diff-cur><span class="fn"><b>a\.js<\/b><\/span><span class="dstat"><span class="dadd">\+1<\/span> <span class="ddel">−1<\/span><\/span><\/span>/, 'a custom picker shows the current file');
   assert.match(html, /<ul class="dpick-list" role="listbox" data-diff-list hidden><li role="option" tabindex="-1" data-diff-to="0" aria-selected="true">/);
-  assert.match(html, /<div class="dpane" data-diff-pane="0"><div class="dpath">/, 'the first file is shown');
+  assert.match(html, /<div class="dpane" data-diff-pane="0"><div class="diff-scroll">|<div class="dpane" data-diff-pane="0"><p class="note/, 'the first file is shown, without a second path line');
   assert.match(html, /data-diff-pane="1" hidden>/, 'the others wait');
   assert.match(html, /<tr class="dl-hunk"><td class="ln"><\/td><td class="ln"><\/td><td class="dc">@@ -1,2 \+1,2 @@<\/td><\/tr><tr class="dl-del"><td class="ln">1<\/td><td class="ln"><\/td><td class="dc"><span class="dm">−<\/span>old &lt;b&gt;<\/td><\/tr><tr class="dl-add"><td class="ln"><\/td><td class="ln">1<\/td><td class="dc"><span class="dm">\+<\/span>new<\/td><\/tr><tr class="dl-ctx"><td class="ln">2<\/td><td class="ln">2<\/td>/, 'old and new line numbers, escaped');
   assert.match(html, /big\.bin[\s\S]*?too large or binary/);
