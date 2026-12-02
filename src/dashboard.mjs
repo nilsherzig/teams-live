@@ -664,7 +664,14 @@ export function oncallSection(state, ctx) {
     const shifts = known
       .flatMap((q) => q.shifts.map((sh) => ({ ...sh, queue: q.queue })))
       .filter((sh) => foldName(sh.name) === me && Date.parse(sh.end) > ctx.now)
-      .sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+      .sort((a, b) => Date.parse(a.start) - Date.parse(b.start))
+      // One stretch of duty: shifts of the same queue up to three days apart (a weekend between two weeks) run together.
+      .reduce((acc, sh) => {
+        const last = acc.findLast((x) => x.queue === sh.queue);
+        if (last && Date.parse(sh.start) - Date.parse(last.end) <= 3 * 86_400_000) last.end = Date.parse(sh.end) > Date.parse(last.end) ? sh.end : last.end;
+        else acc.push({ ...sh });
+        return acc;
+      }, []);
     const now = shifts.find((sh) => Date.parse(sh.start) <= ctx.now);
     const next = shifts.find((sh) => Date.parse(sh.start) > ctx.now);
     const parts = [];

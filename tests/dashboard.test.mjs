@@ -1339,3 +1339,16 @@ test('the details panel resizes, remembers its width and toggles between sidebar
   assert.match(settings, /data-drawer-pref/, 'the default is set in the settings');
   assert.match(settings, /<option value="dialog">/);
 });
+
+test('the on-call card runs shifts of one queue together when only a weekend lies between them', () => {
+  const ctx = { name: 'Alice Example', now: Date.parse('2026-12-02T10:00:00Z'), timeZone: 'Europe/Berlin' };
+  const sh = (start, end, name = 'Alice Example') => ({ name, email: '', start, end });
+  const state = { data: { duty: [], shifts: [{ queue: 'Support', shifts: [
+    sh('2026-11-30T08:00:00Z', '2026-12-04T16:00:00Z'),
+    sh('2026-12-07T08:00:00Z', '2026-12-11T16:00:00Z'),
+    sh('2026-12-21T08:00:00Z', '2026-12-25T16:00:00Z'),
+  ] }] } };
+  const html = oncallSection(state, ctx);
+  assert.match(html, /on duty now<\/b> · Support until Fri 11 Dec/, 'the stretch ends after the second week');
+  assert.match(html, /Your next shift<\/b> · Support · Mon 21 Dec/, 'the next shift is the one after it');
+});
