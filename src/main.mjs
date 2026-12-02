@@ -81,6 +81,25 @@ function dashboardSources({ jira: sharedJira, opsgenie: sharedOpsgenie, hrworks,
     alert: opsgenie.isConfigured() ? (id, keys) => opsgenieFor(keys).getAlert(id) : null,
     // Acknowledge or close an alert from the dashboard, noting who asked.
     alertAction: opsgenie.isConfigured() ? (id, action, opts, keys) => opsgenieFor(keys).alertAction(id, action, opts) : null,
+    // Settings' "Test" button: does the service accept this visitor's key? Answers `{ok, text}`; nothing is kept.
+    testKey:
+      jira.isConfigured() || opsgenie.isConfigured()
+        ? async (service, keys) => {
+            try {
+              if (service === 'jira') {
+                if (!jira.isConfigured()) return { ok: false, text: 'Jira is not set up on this server.' };
+                const me = await jiraFor(keys).request('rest/api/2/myself');
+                return { ok: true, text: `Jira accepts the token${me?.displayName ? `: signed in as ${me.displayName}` : ''}.` };
+              }
+              const key = keys?.[service];
+              const r = await sharedOpsgenie.checkKey(key);
+              return r.ok ? { ok: true, text: 'OpsGenie accepts the key.' } : { ok: false, text: r.status === 401 || r.status === 403 ? `OpsGenie refused the key (HTTP ${r.status}).` : `OpsGenie answered HTTP ${r.status}.` };
+            } catch (err) {
+              const status = err.status;
+              return { ok: false, text: status === 401 || status === 403 ? `${service === 'jira' ? 'Jira' : 'OpsGenie'} refused the key (HTTP ${status}).` : `Could not reach ${service === 'jira' ? 'Jira' : 'OpsGenie'} to test the key.` };
+            }
+          }
+        : null,
     // Moves a sprint ticket to a board column with the Jira transition that leads there: the target status's
     // category (to do, in progress) or, for review, a target status named like it. Returns the new status name.
     move: jira.isConfigured()

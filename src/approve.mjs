@@ -925,12 +925,12 @@ export class ApproveServer {
     if (this.dashboard && this.dashPath !== legacy && (pathname === legacy || pathname.startsWith(`${legacy}/`))) return '/dashboard-moved';
     if (this.dashboard && (pathname === this.dashPath || pathname.startsWith(`${this.dashPath}/`))) {
       const sub = pathname.slice(this.dashPath.length);
-      return ['', '/data', '/approve', '/merge', '/alert-action', '/signin', '/signout', '/issue', '/alert', '/mr', '/person', '/move', '/push', '/sw.js', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'].includes(sub) ? `/dashboard${sub}` : null;
+      return ['', '/data', '/approve', '/merge', '/alert-action', '/test-key', '/signin', '/signout', '/issue', '/alert', '/mr', '/person', '/move', '/push', '/sw.js', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'].includes(sub) ? `/dashboard${sub}` : null;
     }
     if (this.basePath && (pathname === this.basePath || pathname.startsWith(`${this.basePath}/`))) {
       pathname = pathname.slice(this.basePath.length) || '/';
     }
-    return ['/', '/open', '/open/view', '/session', '/confirm', '/state', '/oauth/start', '/oauth/callback', '/dashboard', '/dashboard/data', '/dashboard/issue', '/dashboard/alert', '/dashboard/mr', '/dashboard/person', '/dashboard/move', '/dashboard/push', '/dashboard/sw.js', '/dashboard/manifest.webmanifest', '/dashboard/icon-192.png', '/dashboard/icon-512.png', '/dashboard/approve', '/dashboard/merge', '/dashboard/alert-action', '/dashboard/signin', '/dashboard/signout'].includes(pathname) ? pathname : null;
+    return ['/', '/open', '/open/view', '/session', '/confirm', '/state', '/oauth/start', '/oauth/callback', '/dashboard', '/dashboard/data', '/dashboard/issue', '/dashboard/alert', '/dashboard/mr', '/dashboard/person', '/dashboard/move', '/dashboard/push', '/dashboard/sw.js', '/dashboard/manifest.webmanifest', '/dashboard/icon-192.png', '/dashboard/icon-512.png', '/dashboard/approve', '/dashboard/merge', '/dashboard/alert-action', '/dashboard/test-key', '/dashboard/signin', '/dashboard/signout'].includes(pathname) ? pathname : null;
   }
 
   readForm(req) {
@@ -1828,6 +1828,11 @@ export class ApproveServer {
       if (!session) return this.json(res, 401, { status: 'failed', text: 'Signed out. Reload the page and sign in again. Nothing was approved.' });
       return this.dashboardApprove(req, res, session);
     }
+    if (route === '/dashboard/test-key') {
+      if (method !== 'POST') return notAllowed('POST');
+      if (!session) return this.json(res, 401, { status: 'failed', text: 'Signed out. Reload the page and sign in again.' });
+      return this.dashboardTestKey(req, res, session);
+    }
     if (route === '/dashboard/alert-action') {
       if (method !== 'POST') return notAllowed('POST');
       if (!session) return this.json(res, 401, { status: 'failed', text: 'Signed out. Reload the page and sign in again. Nothing was changed.' });
@@ -2599,6 +2604,26 @@ export class ApproveServer {
     } catch {
       return answer('unknown', `The outcome for ${ref} is unknown. Check it in GitLab before retrying.`);
     }
+  }
+
+  /**
+   * POST <dash>/test-key: asks a service whether it accepts the personal key this request brings (header, never
+   * kept or logged), for the Settings page's Test button. Answers `{status: ok|failed, text}`.
+   */
+  async dashboardTestKey(req, res, session) {
+    const answer = (status, text, code = 200) => this.json(res, code, { status, text });
+    if (!this.originAllowed(req)) return answer('failed', 'The request did not come from the dashboard.', 403);
+    const parsed = await this.postForm(req);
+    if (!parsed.form) return answer('failed', 'The request was rejected.', parsed.status);
+    if (!this.csrf.verify(parsed.form.get('csrf'), session.sid, 'dashboard', `who=${session.user.username}`)) return answer('failed', 'The page expired. Reload it and try again.', 403);
+    const service = String(parsed.form.get('service') || '');
+    const keys = this.byoKeys();
+    if (!['jira', 'opsgenie_oncall', 'opsgenie_support'].includes(service) || !keys[service]) return answer('failed', 'Enter a key first.', 400);
+    const fn = this.dashboard.sources?.testKey;
+    if (typeof fn !== 'function') return answer('failed', 'Testing keys is not available.', 409);
+    const r = await fn(service, keys).catch(() => ({ ok: false, text: 'The test could not be done.' }));
+    log(`Dashboard: ${session.user.username} tested their ${service} key: ${r.ok ? 'accepted' : 'refused'}`);
+    return answer(r.ok ? 'ok' : 'failed', r.text);
   }
 
   /**

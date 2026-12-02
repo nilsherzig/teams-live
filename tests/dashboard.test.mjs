@@ -1395,3 +1395,22 @@ test('Settings: the personal key rows show the service logo and link to where a 
   assert.doesNotMatch(html, /javascript:/, 'only web links');
   assert.doesNotMatch(settingsSection(), /byo-link"/, 'no link without one configured');
 });
+
+test('Settings, Test button: the service is asked about the key the request brings, which is never kept or answered back', async () => {
+  const asked = [];
+  const sources = { testKey: async (service, keys) => { asked.push({ service, key: keys[service] }); return keys[service] === 'refused-key-000' ? { ok: false, text: 'Jira refused the key (HTTP 401).' } : { ok: true, text: 'Jira accepts the token.' }; } };
+  await withDashboard({ sources }, async ({ base }) => {
+    const { cookie } = await signIn(base);
+    const html = await (await fetch(`${base}/approve/dashboard`, { headers: { Cookie: cookie } })).text();
+    assert.equal((html.match(/<button[^>]*data-byo-test/g) || []).length, 3, 'a Test button per key row');
+    const csrf = /id="dash-csrf" value="([^"]+)"/.exec(html)[1];
+    const post = (service, key) => fetch(`${base}/approve/dashboard/test-key`, { method: 'POST', headers: { ...FORM, Accept: 'application/json', Cookie: cookie, Origin: ORIGIN, ...(key ? { 'X-TL-Jira-Key': key } : {}) }, body: new URLSearchParams({ csrf, service }).toString() });
+    const ok = await post('jira', 'good-token-12345');
+    assert.deepEqual(await ok.json(), { status: 'ok', text: 'Jira accepts the token.' });
+    assert.deepEqual(asked, [{ service: 'jira', key: 'good-token-12345' }]);
+    assert.equal((await (await post('jira', 'refused-key-000')).json()).status, 'failed');
+    assert.equal((await post('jira', '')).status, 400, 'no key, no test');
+    assert.equal((await post('other', 'good-token-12345')).status, 400, 'only known services');
+    assert.equal(asked.length, 2);
+  });
+});

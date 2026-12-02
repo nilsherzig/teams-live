@@ -68,6 +68,16 @@ export class OpsGenieClient {
     return own;
   }
 
+  /** Whether OpsGenie accepts an API key: `{ok, status}`. Asks for one alert only; the key is used for this call. */
+  async checkKey(key) {
+    if (!key) return { ok: false, status: 0 };
+    const res = await fetch(`${this.baseUrl}/alerts?limit=1`, {
+      headers: { Authorization: `GenieKey ${key}`, Accept: 'application/json', 'User-Agent': 'teams-live/1.0' },
+      signal: AbortSignal.timeout(10_000),
+    });
+    return { ok: res.ok, status: res.status };
+  }
+
   /** The keys alerts are read and changed with: the visitor's own, else the shared ones. */
   alertKeys() {
     return this.personalKeys ? this.personalKeys : [this.onCallKey, this.supportKey, this.edgeKey].filter(Boolean);
