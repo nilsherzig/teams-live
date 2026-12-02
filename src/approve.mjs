@@ -1930,7 +1930,7 @@ export class ApproveServer {
   /** The personal keys a request brings (`{jira, opsgenie}`, only well-formed ones). Never stored or logged. */
   byoKeysOf(req) {
     const out = {};
-    for (const [service, header] of [['jira', 'x-tl-jira-key'], ['opsgenie', 'x-tl-opsgenie-key']]) {
+    for (const [service, header] of [['jira', 'x-tl-jira-key'], ['opsgenie_oncall', 'x-tl-opsgenie-oncall-key'], ['opsgenie_support', 'x-tl-opsgenie-support-key']]) {
       const v = req.headers?.[header];
       if (typeof v === 'string' && /^[\x21-\x7e]{8,512}$/.test(v)) out[service] = v;
     }
@@ -1945,10 +1945,11 @@ export class ApproveServer {
   /** A short in-memory name for the personal keys of these services in the current request ('' without any). */
   byoFp(services) {
     const keys = this.byoKeys();
-    const used = services.filter((svc) => keys[svc]);
+    // A service ('opsgenie') has a key per team ('opsgenie_oncall', 'opsgenie_support').
+    const used = Object.keys(keys).filter((name) => services.some((svc) => name === svc || name.startsWith(`${svc}_`))).sort();
     if (!used.length) return '';
     const mac = crypto.createHmac('sha256', this.byoSecret);
-    for (const svc of used) mac.update(`${svc}\0${keys[svc]}\0`);
+    for (const name of used) mac.update(`${name}\0${keys[name]}\0`);
     return mac.digest('hex').slice(0, 12);
   }
 

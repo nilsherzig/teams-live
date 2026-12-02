@@ -158,6 +158,7 @@ All keys are optional. Defaults are in [`src/config.mjs`](../src/config.mjs).
 | `opsgenie.on_call_key`, `.support_key`, `.edge_key` | OpsGenie API keys for `/alerts` and `/oncall`. |
 | `opsgenie.on_call_schedule_id`, `.support_schedule_id` | Schedules for `/oncall`. |
 | `opsgenie.base_url`, `.web_base_url` | OpsGenie API and web URLs. |
+| `opsgenie.on_call_key_url`, `.support_key_url` | Where a dashboard visitor creates their own API key for each team (linked from Settings, next to the key fields). Without them the links go to OpsGenie's documentation. |
 | `home_assistant.url`, `.token_file` | Home Assistant with the HR WORKS integration, for `/whereis`. |
 | `home_assistant.hrworks_batch_size` | Organizational units per HR WORKS request when prefetching the company (4). Keep each request under the proxy timeout. |
 | `tv.timezone`, `.cache_ttl_seconds` | `/tv program`: time zone for the times shown (`Europe/Berlin`) and how long a programme lookup is cached (300). |

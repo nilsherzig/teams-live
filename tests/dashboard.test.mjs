@@ -1388,8 +1388,9 @@ test('personal Jira and OpsGenie keys: used for that request only, cached apart 
 });
 
 test('Settings: the personal key rows show the service logo and link to where a key is created', () => {
-  const html = settingsSection({ jira: 'https://jira.example.com/secure/pats', opsgenie: 'javascript:alert(1)' });
-  assert.equal((html.match(/class="byo-logo"/g) || []).length, 2, 'a logo per service');
+  const html = settingsSection({ jira: 'https://jira.example.com/secure/pats', opsgenie_oncall: 'javascript:alert(1)', opsgenie_support: 'https://og.example.com/teams/t2/integrations/create/api' });
+  assert.equal((html.match(/class="byo-logo"/g) || []).length, 3, 'a logo per row: Jira and one OpsGenie key per team');
+  assert.match(html, /data-byo="opsgenie_oncall"[\s\S]*?data-byo="opsgenie_support"[\s\S]*?https:\/\/og\.example\.com\/teams\/t2\/integrations\/create\/api/);
   assert.match(html, /<a class="byo-link" href="https:\/\/jira\.example\.com\/secure\/pats" target="_blank" rel="noopener noreferrer">Create a token/);
   assert.doesNotMatch(html, /javascript:/, 'only web links');
   assert.doesNotMatch(settingsSection(), /byo-link"/, 'no link without one configured');

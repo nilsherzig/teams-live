@@ -47,3 +47,26 @@ test('alertAction acknowledges with the first key OpsGenie accepts and follows t
     await assert.rejects(client.alertAction('a1', 'delete'), /invalid alert action/);
   } finally { globalThis.fetch = original; }
 });
+
+test('a visitor\'s own team keys read their queue, leave the schedules and the other queue on the shared keys, and are the only ones used for actions', async () => {
+  const shared = new OpsGenieClient({ on_call_key: 'shared-oncall', support_key: 'shared-support', edge_key: 'shared-edge', base_url: 'https://api.example.com/v2' });
+  const original = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({ url: String(url), key: options.headers?.Authorization });
+    if (String(url).includes('/alerts?')) return Response.json({ data: [] });
+    if (String(url).includes('/on-calls')) return Response.json({ data: { onCallRecipients: [] } });
+    return Response.json({ data: { finalTimeline: { rotations: [] } } });
+  };
+  try {
+    assert.equal(shared.as({}), shared, 'no personal key, the shared client');
+    const mine = shared.as({ support: 'my-support' });
+    await mine.getAllOpenAlerts();
+    const keyOf = (re) => calls.find((c) => re.test(c.url)).key;
+    assert.equal(calls.find((c) => /\/alerts\?/.test(c.url) && c.key === 'GenieKey my-support') !== undefined, true, 'the support queue is read with the visitor\'s key');
+    assert.equal(calls.find((c) => /\/alerts\?/.test(c.url) && c.key === 'GenieKey shared-oncall') !== undefined, true, 'the on-call queue stays shared');
+    assert.equal(keyOf(/schedules\/[^/]+\/on-calls/) !== 'GenieKey my-support', true, 'schedules are read with shared keys');
+    assert.deepEqual(mine.alertKeys(), ['my-support'], 'actions use only the personal key');
+    assert.deepEqual(shared.alertKeys(), ['shared-oncall', 'shared-support', 'shared-edge']);
+  } finally { globalThis.fetch = original; }
+});

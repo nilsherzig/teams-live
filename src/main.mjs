@@ -35,7 +35,7 @@ function dashboardSources({ jira: sharedJira, opsgenie: sharedOpsgenie, hrworks,
   const jira = sharedJira;
   const opsgenie = sharedOpsgenie;
   const jiraFor = (keys) => sharedJira.as(keys?.jira);
-  const opsgenieFor = (keys) => sharedOpsgenie.as(keys?.opsgenie);
+  const opsgenieFor = (keys) => sharedOpsgenie.as({ onCall: keys?.opsgenie_oncall, support: keys?.opsgenie_support });
   return {
     // GitHub pull requests, listed with the merge requests (read with the bot's token).
     github: github.isConfigured() ? () => github.listPullRequests() : null,
@@ -109,7 +109,10 @@ function dashboardSources({ jira: sharedJira, opsgenie: sharedOpsgenie, hrworks,
     alerts: opsgenie.isConfigured()
       ? async (keys) => {
           const r = await opsgenieFor(keys).getAllOpenAlerts();
-          if (r.onCallError && (r.supportError || keys?.opsgenie)) throw new Error(r.onCallError);
+          if (r.onCallError && r.supportError) throw new Error(r.onCallError);
+          // A refused personal key is said so, also when the other team's key works.
+          const refused = (keys?.opsgenie_oncall || keys?.opsgenie_support) && [r.onCallError, r.supportError].find((e) => /HTTP (401|403)\b/.test(e || ''));
+          if (refused) throw new Error(refused);
           return {
             alerts: [...r.onCallAlerts, ...r.supportAlerts],
             // Each person with the address OpsGenie knows: the dashboard finds their Teams photo by it.
@@ -483,7 +486,8 @@ async function main() {
               // Where a visitor creates a personal key (Settings). Jira's page is on the configured server.
               keyLinks: {
                 jira: jira.baseUrl ? `${jira.baseUrl}/secure/ViewProfile.jspa?selectedTab=com.atlassian.pats.pats-plugin:jira-user-personal-access-tokens` : '',
-                opsgenie: 'https://support.atlassian.com/opsgenie/docs/api-key-management/',
+                opsgenie_oncall: config.opsgenie.on_call_key_url || 'https://support.atlassian.com/opsgenie/docs/api-key-management/',
+                opsgenie_support: config.opsgenie.support_key_url || 'https://support.atlassian.com/opsgenie/docs/api-key-management/',
               },
               sources: dashboardSources({ jira, opsgenie, hrworks, github }),
             }

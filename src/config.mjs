@@ -554,6 +554,9 @@ export function loadConfig(configPath) {
     on_call_key: getString(fileConfig.opsgenie?.on_call_key) || process.env.OPSGENIE_ON_CALL_KEY || '',
     support_key: getString(fileConfig.opsgenie?.support_key) || process.env.OPSGENIE_SUPPORT_KEY || '',
     edge_key: getString(fileConfig.opsgenie?.edge_key) || process.env.OPSGENIE_EDGE_KEY || '',
+    // Where a visitor creates their own API key for each team (the dashboard's Settings link to it).
+    on_call_key_url: getString(fileConfig.opsgenie?.on_call_key_url) || process.env.OPSGENIE_ON_CALL_KEY_URL || '',
+    support_key_url: getString(fileConfig.opsgenie?.support_key_url) || process.env.OPSGENIE_SUPPORT_KEY_URL || '',
     on_call_schedule_id:
       getString(fileConfig.opsgenie?.on_call_schedule_id) ||
       process.env.OPSGENIE_ON_CALL_SCHEDULE_ID ||

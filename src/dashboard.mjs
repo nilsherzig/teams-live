@@ -1453,7 +1453,7 @@ export function notifyEvents(data, ctx) {
   return events;
 }
 
-const BYO_ROWS = [['jira', 'Jira', 'Personal access token'], ['opsgenie', 'OpsGenie', 'Personal API key']];
+const BYO_ROWS = [['jira', 'Jira', 'Personal access token'], ['opsgenie_oncall', 'OpsGenie, on-call team', 'API key of the on-call team'], ['opsgenie_support', 'OpsGenie, support team', 'API key of the support team']];
 
 /** The settings view: which events notify this browser. Drawn once; the script fills in the stored choices. */
 export function settingsSection(keyLinks = {}) {
@@ -1473,7 +1473,7 @@ export function settingsSection(keyLinks = {}) {
     '<div class="set-row"><label class="set-lab" for="dp-mode"><b>Open details as</b><small>Each browser keeps its own choice.</small></label><select class="set-sel" id="dp-mode" data-drawer-pref aria-label="Open details as"><option value="side">Sidebar</option><option value="dialog">Dialog</option></select></div></div>' +
     '<div class="set-card"><header><h3>' + ICONS.settings + 'Your own keys</h3></header>' +
     '<p class="set-note">The dashboard reads Jira and OpsGenie with a shared account. Add your own key and it is used instead: you see what you may see, and tickets you move and alerts you acknowledge are done as you. A key stays in this browser. It is sent with each request, used for that request, and never stored on the server.</p>' +
-    BYO_ROWS.map(([k, label, hint]) => `<div class="set-row" data-byo="${k}">${SERVICE_ICONS[k] ? `<img class="byo-logo" src="${escapeHtml(SERVICE_ICONS[k])}" width="24" height="24" alt="">` : ''}<label class="set-lab" for="byo-${k}"><b>${label}</b><small data-byo-state>Using the shared account.</small>${webLink(keyLinks?.[k]) ? `<a class="byo-link" href="${escapeHtml(webLink(keyLinks[k]))}" target="_blank" rel="noopener noreferrer">${k === 'jira' ? 'Create a token' : 'How to create a key'}${ICONS.ext}</a>` : ''}</label><input type="password" class="set-in" id="byo-${k}" data-byo-input autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${hint}"><button type="button" class="btn btn-secondary btn-sm" data-byo-save>Save</button><button type="button" class="btn btn-secondary btn-sm" data-byo-clear hidden>Remove</button></div>`).join('') +
+    BYO_ROWS.map(([k, label, hint]) => `<div class="set-row" data-byo="${k}">${SERVICE_ICONS[k.split('_')[0]] ? `<img class="byo-logo" src="${escapeHtml(SERVICE_ICONS[k.split('_')[0]])}" width="24" height="24" alt="">` : ''}<label class="set-lab" for="byo-${k}"><b>${label}</b><small data-byo-state>Using the shared account.</small>${webLink(keyLinks?.[k]) ? `<a class="byo-link" href="${escapeHtml(webLink(keyLinks[k]))}" target="_blank" rel="noopener noreferrer">${k === 'jira' ? 'Create a token' : 'Create an API key'}${ICONS.ext}</a>` : ''}</label><input type="password" class="set-in" id="byo-${k}" data-byo-input autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${hint}"><button type="button" class="btn btn-secondary btn-sm" data-byo-save>Save</button><button type="button" class="btn btn-secondary btn-sm" data-byo-clear hidden>Remove</button></div>`).join('') +
     '</div></section>'
   );
 }
@@ -1796,9 +1796,9 @@ var dp=d.querySelector('[data-drawer-pref]');if(dp)dp.value=dpref()})();
 var DC=dload(),dst=null,pft=null;
 function dload(){try{var o=JSON.parse(sessionStorage.getItem('tl-dc')||'{}'),r={};for(var k in o){if(o[k]&&o[k].x&&typeof o[k].t==='number')r[k]={t:o[k].t,x:o[k].x}}return r}catch(e){return {}}}
 function dsave(){clearTimeout(dst);dst=setTimeout(function(){try{var o={},size=0;Object.keys(DC).filter(function(k){return DC[k]&&DC[k].x}).sort(function(a,b){return DC[b].t-DC[a].t}).slice(0,60).forEach(function(k){var v=JSON.stringify(DC[k].x);if(size+v.length>1500000)return;size+=v.length;o[k]={t:DC[k].t,x:DC[k].x}});sessionStorage.setItem('tl-dc',JSON.stringify(o))}catch(e){}},400)}
-var BYO={jira:'tl-key-jira',opsgenie:'tl-key-opsgenie'},BYOH={jira:'X-TL-Jira-Key',opsgenie:'X-TL-Opsgenie-Key'};
+var BYO={jira:'tl-key-jira',opsgenie_oncall:'tl-key-opsgenie-oncall',opsgenie_support:'tl-key-opsgenie-support'},BYOH={jira:'X-TL-Jira-Key',opsgenie_oncall:'X-TL-Opsgenie-Oncall-Key',opsgenie_support:'X-TL-Opsgenie-Support-Key'};
 function byoGet(k){try{return localStorage.getItem(BYO[k])||''}catch(e){return ''}}
-function byoAny(){return !!(byoGet('jira')||byoGet('opsgenie'))}
+function byoAny(){for(var k in BYO)if(byoGet(k))return true;return false}
 function kh(h){h=h||{};for(var k in BYO){var v=byoGet(k);if(v)h[BYOH[k]]=v}return h}
 function byoUi(){d.querySelectorAll('[data-byo]').forEach(function(r){var k=r.getAttribute('data-byo'),on=!!byoGet(k),st=r.querySelector('[data-byo-state]'),cl=r.querySelector('[data-byo-clear]');if(st)st.textContent=on?'Using your own key, kept in this browser only.':'Using the shared account.';if(cl)cl.hidden=!on})}
 document.addEventListener('click',function(e){var sv=e.target.closest&&e.target.closest('[data-byo-save]'),cl=e.target.closest&&e.target.closest('[data-byo-clear]');if(!sv&&!cl)return;var row=e.target.closest('[data-byo]'),k=row.getAttribute('data-byo'),inp=row.querySelector('[data-byo-input]');if(sv){var v=(inp.value||'').trim();if(!/^[\\x21-\\x7e]{8,512}$/.test(v)){toast('That does not look like a key.');return}try{localStorage.setItem(BYO[k],v)}catch(x){toast('This browser cannot keep the key.');return}inp.value=''}else{try{localStorage.removeItem(BYO[k])}catch(x){}}Object.keys(DC).forEach(function(q){delete DC[q]});dsave();byoUi();refresh();toast(sv?'Key saved in this browser.':'Key removed. The shared account is used again.')});

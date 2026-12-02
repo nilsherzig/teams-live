@@ -47,21 +47,30 @@ export class OpsGenieClient {
   }
 
   /**
-   * This client with a visitor's own API key, for the length of one request. The alerts, one alert and the
-   * acknowledge/close actions use only that key (so OpsGenie records who did it); who is on duty still comes from
-   * the schedules' shared keys. Nothing is kept: the key lives in the returned object only, and a refused key
-   * raises no service-wide alarm.
+   * This client with a visitor's own team API keys (`{onCall, support}`, one per team: a team's key only reaches
+   * that team's alerts), for the length of one request. A queue with a personal key is read with it; one without
+   * stays with the shared key. Acknowledging, closing and reading one alert use only the personal keys. Who is on
+   * duty still comes from the schedules' shared keys. Nothing is kept: the keys live in the returned object only,
+   * and a refused key raises no service-wide alarm.
    */
-  as(key) {
-    if (!key) return this;
+  as({ onCall = '', support = '' } = {}) {
+    if (!onCall && !support) return this;
     const own = Object.create(this);
-    Object.assign(own, { personalKey: String(key), onAuthError: null, onSuccess: null });
+    Object.assign(own, {
+      personalKeys: [onCall, support].filter(Boolean).map(String),
+      scheduleOnCallKey: this.scheduleOnCallKey ?? this.onCallKey,
+      scheduleSupportKey: this.scheduleSupportKey ?? this.supportKey,
+      onCallKey: onCall ? String(onCall) : this.onCallKey,
+      supportKey: support ? String(support) : this.supportKey,
+      onAuthError: null,
+      onSuccess: null,
+    });
     return own;
   }
 
   /** The keys alerts are read and changed with: the visitor's own, else the shared ones. */
   alertKeys() {
-    return this.personalKey ? [this.personalKey] : [this.onCallKey, this.supportKey, this.edgeKey].filter(Boolean);
+    return this.personalKeys ? this.personalKeys : [this.onCallKey, this.supportKey, this.edgeKey].filter(Boolean);
   }
 
   alertUrl(alert) {
@@ -322,15 +331,16 @@ export class OpsGenieClient {
   }
 
   async getAllOpenAlerts() {
-    // A visitor's own key sees all their alerts in one list (it is no queue's key); the schedules stay with the shared keys.
-    const own = this.personalKey;
+    // The schedules stay with the shared keys, also when the alerts are read with a visitor's own team keys.
+    const onCallSchedKey = this.scheduleOnCallKey ?? this.onCallKey;
+    const supportSchedKey = this.scheduleSupportKey ?? this.supportKey;
     const [onCallRes, supportRes, onCallDutyRes, supportDutyRes, onCallShiftsRes, supportShiftsRes] = await Promise.allSettled([
-      this.fetchQueueAlerts(own || this.onCallKey, own ? 'OpsGenie' : 'On-Call'),
-      own ? Promise.resolve([]) : this.fetchQueueAlerts(this.supportKey, 'Support'),
-      this.fetchOnDuty(this.onCallKey, this.onCallScheduleId),
-      this.fetchOnDuty(this.supportKey, this.supportScheduleId),
-      this.fetchShifts(this.onCallKey, this.onCallScheduleId),
-      this.fetchShifts(this.supportKey, this.supportScheduleId),
+      this.fetchQueueAlerts(this.onCallKey, 'On-Call'),
+      this.fetchQueueAlerts(this.supportKey, 'Support'),
+      this.fetchOnDuty(onCallSchedKey, this.onCallScheduleId),
+      this.fetchOnDuty(supportSchedKey, this.supportScheduleId),
+      this.fetchShifts(onCallSchedKey, this.onCallScheduleId),
+      this.fetchShifts(supportSchedKey, this.supportScheduleId),
     ]);
 
     const onCallAlerts = onCallRes.status === 'fulfilled' ? onCallRes.value : [];
