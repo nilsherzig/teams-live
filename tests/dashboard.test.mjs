@@ -1329,3 +1329,13 @@ test('"Only mine" and picking yourself in the Daily card are one filter', () => 
   assert.match(script, /mine\?o\.hasAttribute\('data-me'\)/);
   assert.match(script, /sprintmine\(me\)/);
 });
+
+test('the details panel resizes, remembers its width and toggles between sidebar and dialog', () => {
+  const script = dashboardScript('/dashboard');
+  assert.match(script, /data-drawer-grip/, 'a grip to resize');
+  assert.match(script, /tl-dw/, 'the width is remembered');
+  assert.match(script, /tl-dmode/, 'the default mode is a stored preference');
+  const settings = settingsSection();
+  assert.match(settings, /data-drawer-pref/, 'the default is set in the settings');
+  assert.match(settings, /<option value="dialog">/);
+});
