@@ -480,6 +480,11 @@ async function main() {
               path: apCfg.dashboard.path,
               timeZone: apCfg.dashboard.time_zone,
               push: apCfg.dashboard.push,
+              // Where a visitor creates a personal key (Settings). Jira's page is on the configured server.
+              keyLinks: {
+                jira: jira.baseUrl ? `${jira.baseUrl}/secure/ViewProfile.jspa?selectedTab=com.atlassian.pats.pats-plugin:jira-user-personal-access-tokens` : '',
+                opsgenie: 'https://support.atlassian.com/opsgenie/docs/api-key-management/',
+              },
               sources: dashboardSources({ jira, opsgenie, hrworks, github }),
             }
           : null,

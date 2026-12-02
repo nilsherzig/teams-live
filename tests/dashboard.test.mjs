@@ -1386,3 +1386,11 @@ test('personal Jira and OpsGenie keys: used for that request only, cached apart 
     assert.match(bad.text, /your own Jira key was refused/);
   });
 });
+
+test('Settings: the personal key rows show the service logo and link to where a key is created', () => {
+  const html = settingsSection({ jira: 'https://jira.example.com/secure/pats', opsgenie: 'javascript:alert(1)' });
+  assert.equal((html.match(/class="byo-logo"/g) || []).length, 2, 'a logo per service');
+  assert.match(html, /<a class="byo-link" href="https:\/\/jira\.example\.com\/secure\/pats" target="_blank" rel="noopener noreferrer">Create a token/);
+  assert.doesNotMatch(html, /javascript:/, 'only web links');
+  assert.doesNotMatch(settingsSection(), /byo-link"/, 'no link without one configured');
+});
