@@ -19,7 +19,7 @@ test('fetchShifts reads the final timeline, keeps users only and merges adjacent
   };
   try {
     const shifts = await client.fetchShifts('k', 'sched-1');
-    assert.match(asked, /\/schedules\/sched-1\/timeline\?intervalUnit=weeks&interval=4$/);
+    assert.match(asked, /\/schedules\/sched-1\/timeline\?intervalUnit=weeks&interval=12$/);
     assert.deepEqual(shifts, [
       { start: '2026-11-30T08:00:00Z', end: '2026-12-01T08:00:00Z', recipient: 'bob@example.com' },
       { start: '2026-12-01T08:00:00Z', end: '2026-12-03T08:00:00Z', recipient: 'alice@example.com' },

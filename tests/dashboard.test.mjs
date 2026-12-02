@@ -538,7 +538,7 @@ test('the On-call card: who is on duty, and the visitor\'s own current or next s
   assert.match(html, /data-person="Louis Example"/);
   const now = oncallSection({ data: { duty: [], shifts: [{ queue: 'Support', shifts: [{ name: 'Philippa Müller', start: '2026-11-25T08:00:00Z', end: '2026-11-26T08:00:00Z' }] }] } }, ctx);
   assert.match(now, /<div class="myshift now">[\s\S]*You are on duty now<\/b> · Support until Thu 26 Nov 09:00/);
-  assert.match(oncallSection({ data: { duty: [], shifts: [{ queue: 'On-call', shifts: [] }] } }, ctx), /No shift for you in the next four weeks/);
+  assert.match(oncallSection({ data: { duty: [], shifts: [{ queue: 'On-call', shifts: [] }] } }, ctx), /No shift for you in the next 12 weeks/);
   assert.doesNotMatch(oncallSection({ data: { duty: [{ queue: 'On-call', people: [] }], shifts: [{ queue: 'On-call', shifts: null }] } }, ctx), /myshift/, 'nothing claimed when the timeline is unknown');
 });
 

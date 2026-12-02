@@ -289,7 +289,7 @@ export class OpsGenieClient {
    * The shifts of a schedule from now for `weeks` weeks (OpsGenie's final timeline: rotations with overrides
    * applied), as `{start, end, recipient}` with adjacent periods of the same person merged.
    */
-  async fetchShifts(key, scheduleId, { weeks = 4 } = {}) {
+  async fetchShifts(key, scheduleId, { weeks = 12 } = {}) {
     if (!key || !scheduleId) return [];
     const url = `${this.baseUrl}/schedules/${scheduleId}/timeline?intervalUnit=weeks&interval=${weeks}`;
     const res = await fetch(url, {

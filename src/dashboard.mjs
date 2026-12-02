@@ -643,7 +643,7 @@ function shiftTime(at, tz) {
 
 /**
  * Who is on duty per OpsGenie queue (the people open the person panel) and the visitor's own current or next
- * shift from the schedules' timelines (four weeks ahead). Matched by name, since OpsGenie knows the address.
+ * shift from the schedules' timelines (twelve weeks ahead). Matched by name, since OpsGenie knows the address.
  */
 export function oncallSection(state, ctx) {
   if (state.error) return `<p class="empty">${escapeHtml(state.error)}</p>`;
@@ -677,7 +677,7 @@ export function oncallSection(state, ctx) {
     const parts = [];
     if (now) parts.push(`<b>You are on duty now</b> · ${escapeHtml(now.queue)} until ${escapeHtml(shiftTime(now.end, tz))}`);
     if (next) parts.push(`<b>Your next shift</b> · ${escapeHtml(next.queue)} · ${escapeHtml(shiftTime(next.start, tz))} – ${escapeHtml(shiftTime(next.end, tz))}`);
-    if (!parts.length) parts.push('<span class="note">No shift for you in the next four weeks.</span>');
+    if (!next) parts.push(`<span class="note">${now ? 'No further shift' : 'No shift for you'} in the next 12 weeks.</span>`);
     mine = `<div class="myshift${now ? ' now' : ''}">${ICONS.clock}<span>${parts.join('<br>')}</span></div>`;
   }
   if (!dutyRows.length && !mine) return '<p class="empty">No on-call schedules.</p>';
