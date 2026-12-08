@@ -52,7 +52,7 @@
 // read back, and the link is used up only when that read confirms it.
 
 import { buildApprovalNote } from './approval-note.mjs';
-import { userApprovalPreflight, userApprovalWrite, userMergePreflight, userMergeWrite, userMrRead, userRebasePreflight, userRebaseWrite } from './user-approval.mjs';
+import { userApprovalPreflight, userApprovalWrite, userMergePreflight, userMergeWrite, userMrRead, userReadMr, userRebasePreflight, userRebaseWrite, userReopenPreflight, userReopenWrite } from './user-approval.mjs';
 import { BATCH_APPROVAL_SCRIPT } from './batch-approval-page.mjs';
 import { teamsMessageLink } from './message-links.mjs';
 import { formatPlace } from './geoip.mjs';
@@ -90,7 +90,6 @@ const MAX_SESSIONS = 2000;
 const MAX_BOOTSTRAP_FAILURES_PER_MINUTE = 60;
 const MAX_SESSIONS_PER_LINK = 3;
 const MAX_BOOTSTRAPS_PER_LINK_PER_MINUTE = 10;
-const READ_CACHE_MS = 5000;
 const REVALIDATE_MS = 30_000;
 const APPROVED_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 const REFRESH_TIMEOUT_MS = 15_000;
@@ -765,8 +764,10 @@ export class ApproveServer {
   linkFor({ project, iid, sha, action = 'approve' }) {
     // No merge link is minted (so no button is shown) while merging is switched off.
     if (action === 'merge' && !this.mergeEnabled) return null;
-    // A rebase is made as the signed-in visitor: without GitLab sign-in there is no button.
-    if (action === 'rebase' && (!this.rebaseEnabled || !this.oauth)) return null;
+    if (action === 'rebase' && !this.rebaseEnabled) return null;
+    // Merge, rebase and reopen are made as the signed-in visitor: without GitLab sign-in there is no button.
+    // (An approval link stays: its page fails closed without sign-in, as it always did.)
+    if (action !== 'approve' && !this.oauth) return null;
     try {
       // A previous bot approval must not suppress another person's approval.
       if (action === 'approve' && this.oauth) this.store.forgetApproved(project, iid, sha);
@@ -782,6 +783,8 @@ export class ApproveServer {
   /** A link for a fixed list: `approve`, `open` or (while merging is on) `merge`, each pinned to its head commit. */
   batchLinkFor(items, action) {
     if (action === 'merge' && !this.mergeEnabled) return null;
+    // Merging is made as the signed-in visitor: without GitLab sign-in there is no "Merge all".
+    if (action === 'merge' && !this.oauth) return null;
     const token = this.store.batchLinkFor(items, action === 'open' ? 'batch-open' : action === 'merge' ? 'batch-merge' : 'batch-approve');
     return token ? `${this.origin}${this.basePath}${action === 'open' ? '/open' : '/'}#${token}` : null;
   }
@@ -1124,16 +1127,16 @@ export class ApproveServer {
 
   /**
    * Reads the live merge request and decides what the page may offer:
-   * `ready`, `already` (the configured account approved) or `blocked`.
+   * `ready`, `already` or `blocked`. Reopen, rebase and merge are read and made
+   * as the signed-in visitor (`session`), never with a configured account.
    */
-  async evaluate(record) {
-    if (record.action === 'reopen') return this.evaluateReopen(record);
-    // A rebase is made with the visitor's own GitLab account: see evaluateRebase, which needs the session.
-    if (record.action === 'rebase') return { status: 'blocked', reason: 'Sign in with GitLab to rebase. Nothing was rebased.' };
+  async evaluate(record, session = null) {
+    if (record.action === 'reopen') return this.evaluateReopen(record, session);
+    if (record.action === 'rebase') return this.evaluateRebase(record, session);
     if (record.action === 'merge') {
       // A link minted while merging was on stops working when it is switched off.
       if (!this.mergeEnabled) return { status: 'blocked', reason: 'Merging from cards is turned off. Nothing was merged.' };
-      return this.evaluateMerge(record);
+      return this.evaluateMerge(record, session);
     }
     if (record.status === 'approved') return { status: 'used' };
     if (record.status === 'stale') return { status: 'blocked', reason: 'This link was superseded because the merge request changed. Use the button on the current Teams card.' };
@@ -1201,54 +1204,38 @@ export class ApproveServer {
   }
 
   /**
-   * Reopen: only a closed merge request that was not merged can be reopened.
-   * `ready`, `already` (it is open again) or `blocked`. The head commit plays
-   * no role; the account is not verified beforehand, GitLab decides on the PUT.
+   * Reopen, as the signed-in visitor: only a closed merge request that was not merged can be reopened.
+   * `ready`, `already` (it is open again) or `blocked`. The head commit plays no role; GitLab decides on the
+   * PUT with the visitor's own permissions.
    */
-  async evaluateReopen(record) {
+  async evaluateReopen(record, session) {
     if (record.status === 'used') return { status: 'used' };
     if (record.status === 'stale') return { status: 'blocked', reason: 'This link is no longer valid because the merge request changed. Use the button on the current Teams card.' };
-    let mr;
-    let tokenIndex;
-    let located = null;
-    try {
-      ({ mr, tokenIndex, user: located } = await this.readMr(record));
-    } catch {
-      return { status: 'blocked', reason: 'GitLab could not be reached to read the merge request. Nothing was reopened. Try again later.' };
-    }
-    if (mr?.state === 'opened') {
-      this.store.invalidate(record.project, record.iid, 'reopen');
-      return { status: 'already', mr, tokenIndex };
-    }
-    if (mr?.state === 'merged') {
-      this.store.invalidate(record.project, record.iid, 'reopen');
-      return { status: 'blocked', mr, reason: 'This merge request is merged and cannot be reopened.' };
-    }
-    if (mr?.state !== 'closed') {
-      return { status: 'blocked', mr, reason: 'The state of the merge request is unknown. Nothing was reopened.' };
-    }
-    const user = await this.actingUser(tokenIndex, located);
-    return { status: 'ready', mr, user, tokenIndex };
+    const result = await userReopenPreflight(this.gitlabHost, record, session);
+    if (result.invalidate) this.store.invalidate(record.project, record.iid, 'reopen');
+    return result;
   }
 
   /**
    * Merge: only an open, non-draft merge request whose head commit is still the
    * one the link was made for, and that GitLab reports as mergeable. `ready`,
    * `already` (merged at that head) or `blocked`. GitLab decides again on the
-   * PUT; this read only keeps the page from offering what cannot work. The
-   * account is not verified beforehand either.
+   * PUT with the visitor's own permissions; this read (as the signed-in
+   * visitor, never a configured account) only keeps the page from offering
+   * what cannot work.
    */
-  async evaluateMerge(record) {
+  async evaluateMerge(record, session) {
     if (record.status === 'used') return { status: 'used' };
     if (record.status === 'stale') return { status: 'blocked', reason: 'This link was superseded because the merge request changed. Use the button on the current Teams card.' };
-    let mr;
-    let tokenIndex;
-    let located = null;
+    let read;
     try {
-      ({ mr, tokenIndex, user: located } = await this.readMr(record));
+      read = await userReadMr(this.gitlabHost, record, session);
     } catch {
-      return { status: 'blocked', reason: 'GitLab could not be reached to read the merge request. Nothing was merged. Try again later.' };
+      return { status: 'blocked', reason: 'GitLab could not verify your identity and the merge request. Nothing was merged. Sign in again or try later.' };
     }
+    if (!read) return { status: 'blocked', reason: 'Sign in with GitLab to merge.' };
+    if (read.mismatch) return { status: 'blocked', reason: 'The signed-in GitLab account changed. Sign in again.' };
+    const { mr, user } = read;
     const head = mr?.sha || mr?.diff_refs?.head_sha || null;
     if (mr?.state === 'merged') {
       if (head && head === record.sha) return { status: 'already', mr };
@@ -1269,10 +1256,10 @@ export class ApproveServer {
       this.store.invalidate(record.project, record.iid, 'merge');
       return { status: 'blocked', mr, reason: 'The merge request changed after this card was posted (new commits). Review it again and use the button on the updated card.' };
     }
+    if (mr.user?.can_merge === false) return { status: 'blocked', mr, user, reason: 'GitLab does not allow you to merge this merge request.' };
     const reason = mergeBlockReason(mr);
-    if (reason) return { status: 'blocked', mr, reason };
-    const user = await this.actingUser(tokenIndex, located);
-    return { status: 'ready', mr, user, tokenIndex };
+    if (reason) return { status: 'blocked', mr, user, reason };
+    return { status: 'ready', mr, user, tokenIndex: 'oauth' };
   }
 
   /**
@@ -1291,14 +1278,6 @@ export class ApproveServer {
     return result;
   }
 
-  /** The account behind the credential that will act, or null when it cannot be told (never another credential's). */
-  async actingUser(tokenIndex, located) {
-    if (located?.id) return located;
-    if (typeof this.gitlab.getCurrentUser !== 'function') return null;
-    const user = await this.gitlab.getCurrentUser(this.asToken(tokenIndex)).catch(() => null);
-    return user?.id ? user : null;
-  }
-
   summary(record, mr, user) {
     const kind = kindOf(record);
     const approvals = this.lastApprovals.get(record.id) ?? null;
@@ -1307,19 +1286,15 @@ export class ApproveServer {
       const who = escapeHtml(user.username || user.name || user.id);
       lines.push(
         record.action === 'reopen'
-          ? `<p class="callout">The merge request is reopened with the configured GitLab account <code>${who}</code>, not as you personally.${this.anyone('reopen')}</p>`
+          ? `<p class="callout">The merge request is reopened as your GitLab account <code>${who}</code>.</p>`
           : record.action === 'rebase'
             ? `<p class="callout">The rebase is made as your GitLab account <code>${who}</code>.</p>`
           : record.action === 'merge'
-            ? `<p class="callout">The merge is made with the configured GitLab account <code>${who}</code>, not as you personally.${this.anyone('merge')} GitLab's own rules (approvals, pipeline, protected branch) still apply and are not bypassed.</p>`
+            ? `<p class="callout">The merge is made as your GitLab account <code>${who}</code>. GitLab's own rules (approvals, pipeline, protected branch) still apply and are not bypassed.</p>`
             : `<p class="callout">The approval is made as GitLab user <code>${who}</code>.</p>`,
       );
     }
     return lines.join('');
-  }
-
-  anyone(verb) {
-    return this.oauth ? '' : ` Anyone with this link can ${verb}${verb === 'reopen' ? ' it' : ''}.`;
   }
 
   bindOf(actor, user) {
@@ -2657,25 +2632,6 @@ export class ApproveServer {
     return { code: 410, title: 'Link already used', body: `${this.summary(record, null, null)}<p>This link was already used to ${text}. Nothing more was sent.</p>` };
   }
 
-  /** Short-lived, coalesced read for the confirmation page (never used to approve). */
-  evaluateCached(record) {
-    // The off switch is never served from the cache.
-    if (record.action === 'merge' && !this.mergeEnabled) return this.evaluate(record);
-    const now = this.now();
-    for (const [id, c] of this.readCache) {
-      if (now - c.at > READ_CACHE_MS || !this.store.records.has(id)) this.readCache.delete(id);
-    }
-    const hit = this.readCache.get(record.id);
-    if (hit && hit.status === record.status) return hit.promise;
-    const promise = this.evaluate(record);
-    const entry = { at: now, status: record.status, promise };
-    this.readCache.set(record.id, entry);
-    promise.catch(() => {
-      if (this.readCache.get(record.id) === entry) this.readCache.delete(record.id);
-    });
-    return promise;
-  }
-
   /** The people a page shows: the merge request's author and the approvers. */
   peopleOf(mr, approvals) {
     const names = [mr?.author?.name || mr?.author?.username, ...(Array.isArray(approvals?.approvedBy) ? approvals.approvedBy : [])];
@@ -2913,15 +2869,16 @@ export class ApproveServer {
   /** "Merge all": every member checked like the single Merge page; only the ones GitLab calls mergeable are offered. */
   async showBatchMerge(res, session) {
     if (!this.mergeEnabled) return this.send(res, 409, this.page('Merging is off', '<p>Merging from cards is turned off. Nothing was merged.</p>', { tone: 'warn', kind: 'merge' }));
-    if (this.oauth && !session.user) return this.signInPage(res);
+    if (!this.oauth) return this.send(res, 503, this.page('Sign-in unavailable', '<p>GitLab sign-in is required to merge.</p>', { tone: 'warn', kind: 'merge' }));
+    if (!session.accessToken || !session.user) return this.signInPage(res);
     const items = [];
     for (const item of session.record.items) {
       const record = this.batchMergeRecord(item);
       if (!record) { items.push({ item, status: 'blocked', reason: 'Merge link unavailable.' }); continue; }
       let result;
-      try { result = await this.evaluate(record); } catch { result = { status: 'blocked', reason: 'GitLab could not be reached. Nothing was merged.' }; }
+      try { result = await this.evaluate(record, session); } catch { result = { status: 'blocked', reason: 'GitLab could not be reached. Nothing was merged.' }; }
       const actor = result.status === 'ready' ? actorOf(result) : null;
-      const denied = result.status === 'ready' && session.user ? this.signInDenied(session.user, result.mr, 'merge') : '';
+      const denied = result.status === 'ready' ? this.signInDenied(session.user, result.mr, 'merge') : '';
       const status = result.status === 'used' ? 'already' : result.status === 'ready' && (denied || !actor) ? 'blocked' : result.status;
       items.push({ item, record, result, actor, status, reason: denied || (result.status === 'ready' && !actor ? UNVERIFIED_ACCOUNT : result.reason || '') });
     }
@@ -2940,7 +2897,7 @@ export class ApproveServer {
     const who = ready[0]?.result?.user?.username || ready[0]?.result?.user?.name || '';
     const warning = blocked.length ? `<p class="callout">❌ ${blocked.length} of ${items.length} merge request(s) cannot be merged right now.</p>` : '';
     const action = ready.length
-      ? `<p>Merge ${ready.length} merge request(s)${who ? ` with the configured GitLab account <code>${escapeHtml(who)}</code>` : ''}, one after the other? Each one is merged at the head commit shown and checked again right before; GitLab's own rules still apply. Every merge is one request to GitLab and is never repeated automatically.</p><button class="btn" type="submit" data-busy="Merging…">🔀 Merge ${ready.length === items.length ? 'all' : `${ready.length} eligible`}</button>`
+      ? `<p>Merge ${ready.length} merge request(s)${who ? ` as your GitLab account <code>${escapeHtml(who)}</code>` : ''}, one after the other? Each one is merged at the head commit shown and checked again right before; GitLab's own rules still apply. Every merge is one request to GitLab and is never repeated automatically.</p><button class="btn" type="submit" data-busy="Merging…">🔀 Merge ${ready.length === items.length ? 'all' : `${ready.length} eligible`}</button>`
       : '<p>Nothing was merged. None of these merge requests can be merged right now.</p>';
     const form = `<form method="post" action="${escapeHtml(`${this.origin}${this.basePath}/confirm`)}"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><input type="hidden" name="actors" value="${escapeHtml(encoded)}"><div class="batch-list">${rows}</div><div class="batch-bar">${action}</div></form>`;
     return this.send(res, 200, this.page('Merge merge requests', `${warning}${form}`, { kind: 'merge', tone: blocked.length ? 'warn' : 'neutral' }));
@@ -2950,7 +2907,7 @@ export class ApproveServer {
     const reject = (code, title) => this.send(res, code, this.page(title, '<p>Nothing was merged.</p>', { tone: 'warn', kind: 'merge' }));
     if (!this.originAllowed(req)) return reject(403, 'Not allowed');
     if (!this.mergeEnabled) return reject(409, 'Merging is off');
-    if (this.oauth && !session.user) return reject(401, 'Sign in required');
+    if (!this.oauth || !session.accessToken || !session.user) return reject(401, 'Sign in required');
     const parsed = await this.postForm(req);
     if (!parsed.form) return reject(parsed.status, 'Request rejected');
     const encoded = parsed.form.get('actors') || '';
@@ -2966,7 +2923,7 @@ export class ApproveServer {
           const record = this.batchMergeRecord(item);
           if (!record) return { status: 'failed', text: 'Merge link unavailable' };
           this.readCache.delete(record.id);
-          const result = await this.evaluate(record);
+          const result = await this.evaluate(record, session);
           if (result.status === 'used') return { status: 'already', text: 'Already merged', mr: result.mr };
           if (result.status === 'already') { this.store.markMerged(item.project, Number(item.iid)); return { status: 'already', text: 'Already merged', mr: result.mr }; }
           if (result.status !== 'ready') return { status: 'skipped', text: result.reason || 'Cannot be merged right now', mr: result.mr };
@@ -2974,10 +2931,9 @@ export class ApproveServer {
           if (!shown) return { status: 'skipped', text: 'Not offered on the confirmation page; open the link again', mr: result.mr };
           const actor = actorOf(result);
           if (!actor || actor.user !== shown.user || actor.cred !== shown.cred) return { status: 'failed', text: 'The GitLab account changed; review again', mr: result.mr };
-          const denied = session.user ? this.signInDenied(session.user, result.mr, 'merge') : '';
+          const denied = this.signInDenied(session.user, result.mr, 'merge');
           if (denied) return { status: 'failed', text: denied, mr: result.mr };
-          result.ctx = { ip: this.clientIp(req), signedIn: session.user };
-          const sent = await this.sendMerge(record, result);
+          const sent = await this.sendMerge(record, result, session);
           return { status: sent.code === 200 ? 'merged' : sent.code >= 500 ? 'unknown' : 'failed', text: sent.code === 200 ? 'Merged' : sent.title, mr: result.mr };
         });
       } catch {
@@ -2997,17 +2953,10 @@ export class ApproveServer {
 
   async showConfirmation(res, session) {
     const { sid, record } = session;
-    // Approve and rebase act as the visitor's own GitLab account, so both need the sign-in.
-    const personal = kindOf(record) === 'approve' || kindOf(record) === 'rebase';
-    if (personal && !this.oauth) return this.send(res, 503, this.page('Sign-in unavailable', `<p>GitLab sign-in is required to ${kindOf(record)}.</p>`, { tone: 'warn' }));
-    if (personal && !session.accessToken) return this.signInPage(res);
-    if (this.oauth && !session.user) return this.signInPage(res);
-    const result =
-      kindOf(record) === 'approve'
-        ? await userApprovalPreflight(this.gitlabHost, record, session)
-        : kindOf(record) === 'rebase'
-          ? await this.evaluateRebase(record, session)
-          : await this.evaluateCached(record);
+    // Every action is made as the visitor's own GitLab account, so every one needs the sign-in.
+    if (!this.oauth) return this.send(res, 503, this.page('Sign-in unavailable', `<p>GitLab sign-in is required to ${kindOf(record)}.</p>`, { tone: 'warn' }));
+    if (!session.accessToken || !session.user) return this.signInPage(res);
+    const result = kindOf(record) === 'approve' ? await userApprovalPreflight(this.gitlabHost, record, session) : await this.evaluate(record, session);
     // Do not read or reveal bot-visible MR details when the visitor cannot see it.
     if (result.mr) await this.refreshApprovals(record);
     await this.warmAvatars(result.mr, this.lastApprovals.get(record.id));
@@ -3082,7 +3031,7 @@ export class ApproveServer {
       this.send(res, 403, this.page('Not allowed', `<p>The request did not come from the confirmation page. ${nothing}</p>`, { tone: 'warn', kind }));
       return;
     }
-    if (((kind === 'approve' || kind === 'rebase') && (!this.oauth || !session.accessToken)) || (this.oauth && !session.user)) {
+    if (!this.oauth || !session.accessToken || !session.user) {
       this.send(res, 401, this.page('Sign in required', `<p>Sign in with GitLab first. ${nothing}</p>`, { tone: 'warn', kind }));
       return;
     }
@@ -3117,12 +3066,7 @@ export class ApproveServer {
       this.readCache.delete(record.id);
       const current = this.store.byId(record.id);
       if (!current) return { code: 410, title: 'Link expired', body: `<p>This link expired. ${nothing}</p>` };
-      const result =
-        kind === 'approve'
-          ? await userApprovalPreflight(this.gitlabHost, current, session)
-          : kind === 'rebase'
-            ? await this.evaluateRebase(current, session)
-            : await this.evaluate(current);
+      const result = kind === 'approve' ? await userApprovalPreflight(this.gitlabHost, current, session) : await this.evaluate(current, session);
       if (result.status === 'used') return this.usedPage(current);
       if (result.status === 'blocked') {
         return { code: 409, title: COPY[kind].blocked, body: `${this.summary(current, result.mr, result.user)}<p>${escapeHtml(result.reason)}</p>` };
@@ -3144,11 +3088,9 @@ export class ApproveServer {
       if (actor.user !== shown.user || actor.cred !== shown.cred) {
         return this.identityChanged(this.summary(current, result.mr, result.user), { reopen: 'reopened', merge: 'merged', rebase: 'rebased', approve: 'approved' }[kind]);
       }
-      // Who asked, for the comment the action leaves on the merge request.
-      result.ctx = { ip: this.clientIp(req), signedIn: session.user };
-      if (kind === 'reopen') return this.sendReopen(current, result);
+      if (kind === 'reopen') return this.sendReopen(current, result, session);
       if (kind === 'rebase') return this.sendRebase(current, result, session);
-      return kind === 'merge' ? this.sendMerge(current, result) : this.sendUserApproval(current, result, session);
+      return kind === 'merge' ? this.sendMerge(current, result, session) : this.sendUserApproval(current, result, session);
     });
     // After a rebase: offer the approval of the new head right on the result page.
     const offer = kind === 'rebase' && outcome.code === 200 ? await this.approveFollowUp(session) : '';
@@ -3164,9 +3106,11 @@ export class ApproveServer {
   async approveFollowUp(session) {
     const { sid, record } = session;
     if (kindOf(record) !== 'rebase') return '';
+    if (!session.accessToken) return '';
     let mr;
     try {
-      ({ mr } = await this.readMr(record));
+      // Read as the visitor, like the rebase itself.
+      mr = await userMrRead(this.gitlabHost, record, session, { rebase: true });
     } catch {
       return '';
     }
@@ -3253,23 +3197,26 @@ export class ApproveServer {
   }
 
   /**
-   * Reopens the merge request. The outcome of a failed or unanswered request is
-   * looked up before anything is said: nothing is used up unless it is open.
+   * Reopens the merge request as the signed-in visitor: ONE request with their OAuth token, never resent and
+   * never sent with another credential. The outcome of a failed or unanswered request is looked up (with the
+   * same token) before anything is said: nothing is used up unless it is open.
    */
-  async sendReopen(record, result) {
+  async sendReopen(record, result, session) {
     const summary = this.summary(record, result.mr, result.user);
     let response;
     try {
-      response = await this.gitlab.reopenMr(record.project, record.iid, this.asActor(result));
+      response = await userReopenWrite(this.gitlabHost, record, session);
     } catch (err) {
-      if (err?.identityMismatch) return this.identityChanged(summary, 'reopened');
-      const status = gitlabStatus(err);
+      const status = typeof err?.status === 'number' ? err.status : null;
       log(`Reopen of ${record.project}!${record.iid} failed${status ? ` (HTTP ${status})` : ' (no response)'}`);
       if (status === null || status >= 500) {
-        return this.confirmReopen(record, summary, result);
+        return this.confirmReopen(record, summary, session);
       }
-      if (status === 401 || status === 403) {
-        return { code: 403, title: 'Reopen refused', body: `${summary}<p>GitLab refused the request (the configured account may not be allowed to reopen this merge request). Nothing was reopened.</p>` };
+      if (status === 401) {
+        return { code: 403, title: 'Reopen refused', body: `${summary}<p>GitLab did not accept your sign-in any more. Sign in again. Nothing was reopened.</p>` };
+      }
+      if (status === 403) {
+        return { code: 403, title: 'Reopen refused', body: `${summary}<p>GitLab refused the request: your account may not be allowed to reopen this merge request. Nothing was reopened.</p>` };
       }
       if (status === 404) {
         return { code: 404, title: 'Reopen failed', body: `${summary}<p>GitLab could not find the merge request. Nothing was reopened.</p>` };
@@ -3278,18 +3225,18 @@ export class ApproveServer {
     }
     // Only an answer that says "opened" counts. Anything else (closed, merged,
     // an empty or odd body) is looked up again before a word is said.
-    if (response?.state === 'opened') return this.reopened(record, summary, result);
+    if (response?.state === 'opened') return this.reopened(record, summary);
     log(`Reopen of ${record.project}!${record.iid} answered with state ${JSON.stringify(response?.state ?? null)}`);
-    return this.confirmReopen(record, summary, result);
+    return this.confirmReopen(record, summary, session);
   }
 
   /**
    * Reads the merge request back after a failed, unanswered or inconclusive
    * reopen. Only a confirmed "opened" uses the link up and refreshes the card.
    */
-  async confirmReopen(record, summary, result = null) {
-    const mr = await this.gitlab.getMr(record.project, record.iid, this.asToken(result?.tokenIndex)).catch(() => null);
-    if (mr?.state === 'opened') return this.reopened(record, summary, result);
+  async confirmReopen(record, summary, session) {
+    const mr = await userMrRead(this.gitlabHost, record, session).catch(() => null);
+    if (mr?.state === 'opened') return this.reopened(record, summary);
     if (mr?.state === 'merged') {
       this.store.invalidate(record.project, record.iid, 'reopen');
       return { code: 409, title: 'Reopen failed', body: `${summary}<p>This merge request is merged and cannot be reopened. Nothing was reopened.</p>` };
@@ -3303,11 +3250,11 @@ export class ApproveServer {
     return { code: 502, title: 'Outcome unknown', body: `${summary}<p>GitLab did not give a clear answer and the result could not be checked. The merge request may or may not be open again: check it in GitLab before retrying.</p>` };
   }
 
-  async reopened(record, summary, result = null) {
+  // No attribution comment: GitLab records the reopen under the visitor's own account.
+  async reopened(record, summary) {
     this.store.markReopened(record.project, record.iid);
-    await this.noteAction(record, result, { action: 'reopened', button: 'Reopen', ...(result?.ctx || {}) });
     const refresh = await this.refresh(record);
-    return { code: 200, title: 'Reopened', body: `${summary}<p>Reopened in GitLab.</p><p class="note">${escapeHtml(refresh)}</p>` };
+    return { code: 200, title: 'Reopened', body: `${summary}<p>Reopened in GitLab as your account.</p><p class="note">${escapeHtml(refresh)}</p>` };
   }
 
   /**
@@ -3317,21 +3264,21 @@ export class ApproveServer {
    * not a plain "merged" at the expected head, a rejection included, is checked
    * by reading the merge request back before the page says what happened.
    */
-  async sendMerge(record, result) {
+  async sendMerge(record, result, session) {
     const summary = this.summary(record, result.mr, result.user);
     let response;
     try {
-      response = await this.gitlab.mergeMrOnce(record.project, record.iid, { sha: record.sha, ...this.asActor(result) });
+      // The visitor's own token, one PUT pinned to the head commit; never resent, never another credential.
+      response = await userMergeWrite(this.gitlabHost, record, session);
     } catch (err) {
-      if (err?.identityMismatch) return this.identityChanged(summary, 'merged');
-      const status = gitlabStatus(err);
+      const status = typeof err?.status === 'number' ? err.status : null;
       log(`Merge of ${record.project}!${record.iid} failed${status ? ` (HTTP ${status})` : ' (no response)'}`);
-      return this.confirmMerge(record, summary, { status, result });
+      return this.confirmMerge(record, summary, { status, session });
     }
     const head = response?.sha || response?.diff_refs?.head_sha || null;
-    if (response?.state === 'merged' && head === record.sha) return this.merged(record, summary, result);
+    if (response?.state === 'merged' && head === record.sha) return this.merged(record, summary);
     log(`Merge of ${record.project}!${record.iid} answered with state ${JSON.stringify(response?.state ?? null)}`);
-    return this.confirmMerge(record, summary, { accepted: true, result });
+    return this.confirmMerge(record, summary, { accepted: true, session });
   }
 
   /**
@@ -3343,19 +3290,19 @@ export class ApproveServer {
    * link up and refreshes the card, and "not merged" is only said where a read
    * shows the merge request open (or closed).
    */
-  async confirmMerge(record, summary, { status = null, accepted = false, result = null } = {}) {
+  async confirmMerge(record, summary, { status = null, accepted = false, session = null } = {}) {
     const rejected = !accepted && status !== null && status < 500;
     const attempts = rejected ? 1 : this.mergePollAttempts;
     let mr = null;
     for (let i = 0; i < attempts; i++) {
       if (i > 0) await this.sleep(this.mergePollMs);
-      mr = await this.gitlab.getMr(record.project, record.iid, this.asToken(result?.tokenIndex)).catch(() => null);
+      mr = await userMrRead(this.gitlabHost, record, session).catch(() => null);
       if (mr?.state === 'merged') break;
       if (mr && mr.state !== 'opened' && mr.state !== 'locked') break;
     }
     if (mr?.state === 'merged') {
       const head = mr.sha || mr.diff_refs?.head_sha || null;
-      if (head && head === record.sha) return this.merged(record, summary, result);
+      if (head && head === record.sha) return this.merged(record, summary);
       this.store.invalidate(record.project, record.iid, 'merge');
       return { code: 409, title: 'Merge not confirmed', body: `${summary}<p>The merge request is merged, but not at the head commit this link was made for. It was not recorded as merged by this link: check it in GitLab.</p>` };
     }
@@ -3383,20 +3330,21 @@ export class ApproveServer {
 
   /** A short reason for a GitLab rejection of the merge, as a clause (leading text included) or empty. */
   mergeRejectionHint(status) {
-    if (status === 401 || status === 403) return ' (the configured account may not be allowed to merge this merge request)';
+    if (status === 401) return ' (it did not accept your sign-in any more: sign in again)';
+    if (status === 403) return ' (your account may not be allowed to merge this merge request)';
     if (status === 404) return ' (it could not find the merge request or the merge endpoint)';
     if (status === 405 || status === 406) return ' (the merge request cannot be merged right now, for example because of conflicts or a failed rule)';
     if (status === 409) return ' (the head commit changed or a rule is not met)';
     return ' (its rules for this merge request are not met right now, or the merge request changed)';
   }
 
-  async merged(record, summary, result = null) {
+  // No attribution comment: GitLab records the merge under the visitor's own account.
+  async merged(record, summary) {
     this.store.markMerged(record.project, record.iid);
-    await this.noteAction(record, result, { action: 'merged', button: 'Merge', ...(result?.ctx || {}) });
     // The merge request is gone from the approvable states for good.
     this.store.invalidate(record.project, record.iid, 'approve');
     const refresh = await this.refresh(record);
-    return { code: 200, title: 'Merged', body: `${summary}<p>Merged in GitLab.</p><p class="note">${escapeHtml(refresh)}</p>` };
+    return { code: 200, title: 'Merged', body: `${summary}<p>Merged in GitLab as your account.</p><p class="note">${escapeHtml(refresh)}</p>` };
   }
 
   /**

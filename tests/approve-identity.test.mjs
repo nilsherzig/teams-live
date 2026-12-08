@@ -50,7 +50,8 @@ async function withFlow({ visibleTo: visible = ['first', 'second'], approve = ()
     return json(404);
   };
   const gitlab = new GitLabClient({ host: HOST, token: 'first', fallback_tokens: ['second'] });
-  const oauth = action === 'approve' ? { clientId: 'example', clientSecret: 'example' } : null;
+  // Every card action is made as the signed-in visitor (token `first`), never with a configured credential.
+  const oauth = { clientId: 'example', clientSecret: 'example' };
   const server = new ApproveServer({ gitlab, baseUrl: `${ORIGIN}/approve`, port: 0, oauth, mergeEnabled: true, mergePollMs: 0, mergePollAttempts: 1, sleep: async () => {} });
   await server.start();
   const base = `http://127.0.0.1:${server.port}`;
@@ -141,13 +142,22 @@ test('an ambiguous approval is sent once, checked as the same account, and never
   });
 });
 
-test('a fallback-only merge request is reopened and merged as the fallback account', async () => {
-  await withFlow({ visibleTo: ['second'], action: 'reopen', approve: () => json(200, {}) }, async ({ log, confirm, confirmationHtml }) => {
-    assert.match(confirmationHtml, /<code>fallback<\/code>/);
+test('reopen and merge never fall back to a configured account, and are written with the visitor\'s token', async () => {
+  // Only the configured fallback credential can see it: the visitor cannot, so nothing is offered or written.
+  for (const action of ['reopen', 'merge']) {
+    await withFlow({ visibleTo: ['second'], action }, async ({ log, confirmationStatus }) => {
+      assert.equal(confirmationStatus, 409, action);
+      assert.deepEqual(writes(log), [], action);
+      assert.ok(!log.some((c) => c.token === 'second'), `${action}: the configured fallback is never asked`);
+    });
+  }
+  // Visible to the visitor: one PUT with their token and no bot comment (GitLab records the visitor).
+  await withFlow({ action: 'reopen' }, async ({ log, confirm, confirmationHtml }) => {
+    assert.match(confirmationHtml, /reopened as your GitLab account <code>primary<\/code>/);
     const original = globalThis.fetch;
     globalThis.fetch = async (url, options = {}) => {
       if (options.method === 'PUT' && String(url).includes('/merge_requests/')) {
-        log.push({ token: options.headers['PRIVATE-TOKEN'], method: 'PUT', path: new URL(url).pathname });
+        log.push({ token: options.headers?.Authorization?.replace(/^Bearer /, ''), method: 'PUT', path: new URL(url).pathname });
         return json(200, { state: 'opened' });
       }
       return original(url, options);
@@ -155,10 +165,8 @@ test('a fallback-only merge request is reopened and merged as the fallback accou
     try {
       const res = await confirm();
       assert.equal(res.status, 200);
-      assert.match(res.html, /Reopened in GitLab/);
-      // The reopen, then the comment about it: both as the fallback account.
-      assert.deepEqual(writes(log).map((c) => c.token), ['second', 'second']);
-      assert.deepEqual(writes(log).map((c) => c.method), ['PUT', 'POST']);
+      assert.match(res.html, /Reopened in GitLab as your account/);
+      assert.deepEqual(writes(log).map((c) => [c.method, c.token]), [['PUT', 'first']]);
     } finally {
       globalThis.fetch = original;
     }

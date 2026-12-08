@@ -91,21 +91,60 @@ export async function userMrRead(host, record, session, { rebase = false } = {})
 }
 
 /**
+ * The visitor's GitLab account and the merge request, both read with the visitor's token:
+ * `{ user, mr }`, `{ mismatch: true }` when the token belongs to another account than the signed-in one,
+ * or null when the visitor is not signed in. Throws when GitLab cannot be read.
+ */
+export async function userReadMr(host, record, session, { rebase = false } = {}) {
+  if (!session?.accessToken || !session?.user?.id) return null;
+  const [user, mr] = await Promise.all([request(host, session.accessToken, 'user'), userMrRead(host, record, session, { rebase })]);
+  if (String(user.id) !== String(session.user.id)) return { mismatch: true };
+  return { user, mr };
+}
+
+/**
+ * Whether the visitor may reopen the merge request: `ready` (closed, not merged), `already` (open again) or
+ * `blocked` with a reason. GitLab checks the visitor's permission on the PUT. `invalidate` tells the caller that
+ * the reopen link has nothing left to do.
+ */
+export async function userReopenPreflight(host, record, session) {
+  let read;
+  try {
+    read = await userReadMr(host, record, session);
+  } catch {
+    return { status: 'blocked', reason: 'GitLab could not verify your identity and the merge request. Nothing was reopened. Sign in again or try later.' };
+  }
+  if (!read) return { status: 'blocked', reason: 'Sign in with GitLab to reopen.' };
+  if (read.mismatch) return { status: 'blocked', reason: 'The signed-in GitLab account changed. Sign in again.' };
+  const { user, mr } = read;
+  if (mr?.state === 'opened') return { status: 'already', mr, user, invalidate: true, tokenIndex: 'oauth' };
+  if (mr?.state === 'merged') return { status: 'blocked', mr, user, invalidate: true, reason: 'This merge request is merged and cannot be reopened.' };
+  if (mr?.state !== 'closed') return { status: 'blocked', mr, user, reason: 'The state of the merge request is unknown. Nothing was reopened.' };
+  return { status: 'ready', mr, user, tokenIndex: 'oauth' };
+}
+
+/** Sends exactly one reopen with the visitor's token. Never retried, never another credential. */
+export async function userReopenWrite(host, record, session) {
+  const path = `projects/${encodeURIComponent(record.project)}/merge_requests/${encodeURIComponent(record.iid)}`;
+  return request(host, session.accessToken, path, { method: 'PUT', body: { state_event: 'reopen' } });
+}
+
+/**
  * Whether the visitor may ask GitLab to rebase the merge request right now: `ready`, `already` (up to date, or
  * GitLab is rebasing it) or `blocked` with a reason. Only an open merge request behind its target branch and
  * without conflicts is offered; GitLab checks the visitor's push permission again on the PUT. `invalidate`
  * tells the caller that the rebase link has nothing left to do.
  */
 export async function userRebasePreflight(host, record, session) {
-  if (!session?.accessToken || !session?.user?.id) return { status: 'blocked', reason: 'Sign in with GitLab to rebase.' };
-  let user;
-  let mr;
+  let read;
   try {
-    [user, mr] = await Promise.all([request(host, session.accessToken, 'user'), userMrRead(host, record, session, { rebase: true })]);
+    read = await userReadMr(host, record, session, { rebase: true });
   } catch {
     return { status: 'blocked', reason: 'GitLab could not verify your identity and the merge request. Nothing was rebased. Sign in again or try later.' };
   }
-  if (String(user.id) !== String(session.user.id)) return { status: 'blocked', reason: 'The signed-in GitLab account changed. Sign in again.' };
+  if (!read) return { status: 'blocked', reason: 'Sign in with GitLab to rebase.' };
+  if (read.mismatch) return { status: 'blocked', reason: 'The signed-in GitLab account changed. Sign in again.' };
+  const { user, mr } = read;
   if (mr?.state !== 'opened') {
     return { status: 'blocked', mr, user, invalidate: true, reason: `This merge request is ${mr?.state === 'merged' ? 'merged' : 'no longer open'}. Nothing to rebase.` };
   }

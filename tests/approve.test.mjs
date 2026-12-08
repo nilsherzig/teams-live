@@ -82,6 +82,25 @@ async function setup({ gitlab = makeGitlab(), refreshCards, stateFile = null, no
         return response({}, status);
       }
     }
+    // Merge and reopen are sent with the visitor's token: the PUTs reach the stand-in's own methods, and a
+    // thrown error becomes GitLab's status (or, without one, a request that got no answer).
+    const write = async (fn) => {
+      try {
+        return response(await fn());
+      } catch (err) {
+        const status = Number(/\((\d{3})\)/.exec(err.message)?.[1]);
+        if (!status) throw err;
+        return response({}, status);
+      }
+    };
+    if (route.endsWith('/merge') && options.method === 'PUT') {
+      gitlab.calls.auth?.push(options.headers?.Authorization);
+      return write(() => gitlab.mergeMrOnce(PROJECT, String(IID), JSON.parse(options.body)));
+    }
+    if (options.method === 'PUT' && JSON.parse(options.body || '{}').state_event === 'reopen') {
+      gitlab.calls.auth?.push(options.headers?.Authorization);
+      return write(() => gitlab.reopenMr(PROJECT, String(IID)));
+    }
     return response(await gitlab.getMr());
   };
   const server = new ApproveServer({
@@ -118,12 +137,12 @@ async function setup({ gitlab = makeGitlab(), refreshCards, stateFile = null, no
   const open = async (t = token) => cookieOf(await bootstrap(t));
   const page = (cookie) => fetch(`${base}/approve/confirm`, { headers: cookie ? { Cookie: cookie } : {} });
   const csrfFrom = async (res) => /name="csrf" value="([^"]+)"/.exec(await res.text())?.[1];
-  // The page binds the shown account (id 1 of the stand-in, no credential index) into the form.
+  // The page binds the shown account (id 1, the visitor's OAuth token) into the form.
   const post = (cookie, fields, headers = {}) =>
     fetch(`${base}/approve/confirm`, {
       method: 'POST',
       headers: { ...FORM, Origin: ORIGIN, ...(cookie ? { Cookie: cookie } : {}), ...headers },
-      body: form({ user: '1', cred: action === 'approve' ? 'oauth' : '', ...fields }),
+      body: form({ user: '1', cred: 'oauth', ...fields }),
     });
   const confirm = async (headers = {}) => {
     const cookie = await open();
@@ -821,7 +840,7 @@ function watcherWith(teams, flow) {
 }
 
 test('the watcher offers the button for live, undrafted merge requests with a known head', () => {
-  const flow = new ApproveServer({ gitlab: makeGitlab(), baseUrl: `${ORIGIN}/approve` });
+  const flow = new ApproveServer({ gitlab: makeGitlab(), baseUrl: `${ORIGIN}/approve`, oauth: { clientId: 'c', clientSecret: 's' } });
   const mr = { project: PROJECT, iid: IID, title: 'Example' };
   const details = { sha: SHA, draft: false, approved: false, title: 'Example' };
   // The title is a prefix of the "👍 Approved" approval fact, so look at the card's actions.
@@ -1136,7 +1155,8 @@ test('a confirmed POST reopens a closed merge request once, uses the link up and
     assert.match(html, /<button class="btn" type="submit" data-busy="Reopening…">Reopen merge request<\/button>/);
     assert.match(html, /Reopen this merge request\?/);
     assert.match(html, /pill-closed/);
-    assert.match(html, /not as you personally/);
+    assert.match(html, /reopened as your GitLab account <code>owner<\/code>/);
+    assert.doesNotMatch(html, /configured GitLab account/);
     assert.doesNotMatch(html, /Head commit|approval|Approve/);
     assert.equal(ctx.gitlab.calls.reopen.length, 0, 'GET never reopens');
 
@@ -1243,7 +1263,7 @@ test('a GitLab read failure blocks the reopen page without leaking GitLab text',
     const page = await ctx.page(await ctx.open());
     assert.equal(page.status, 409);
     const html = await page.text();
-    assert.match(html, /could not be reached/);
+    assert.match(html, /could not verify your identity/);
     assert.doesNotMatch(html, /<script>alert/);
     assert.equal(gitlab.calls.reopen.length, 0);
   } finally {
@@ -1474,7 +1494,7 @@ test('the card has the Reopen button only for a closed merge request with a link
 });
 
 test('the watcher offers Reopen only on closed cards with the flow enabled in rich mode', () => {
-  const flow = new ApproveServer({ gitlab: makeGitlab(), baseUrl: `${ORIGIN}/approve` });
+  const flow = new ApproveServer({ gitlab: makeGitlab(), baseUrl: `${ORIGIN}/approve`, oauth: { clientId: 'c', clientSecret: 's' } });
   const mr = { project: PROJECT, iid: IID, title: 'Example' };
   const details = { sha: SHA, draft: false, title: 'Example' };
   const text = (w, opts) => JSON.stringify(w.buildMrCard(mr, details, opts));
@@ -1593,7 +1613,8 @@ test('a confirmed POST merges once, with only the head sha, uses the link up and
     assert.match(html, /<title>Merge merge request · teams-live<\/title>/);
     assert.match(html, /<button class="btn" type="submit" data-busy="Merging…">Merge merge request<\/button>/);
     assert.match(html, /Merge this merge request\?/);
-    assert.match(html, /configured GitLab account <code>owner<\/code>, not as you personally/);
+    assert.match(html, /The merge is made as your GitLab account <code>owner<\/code>/);
+    assert.doesNotMatch(html, /configured GitLab account/);
     assert.match(html, /not bypassed/);
     assert.match(html, new RegExp(SHA.slice(0, 12)));
     assert.equal(ctx.gitlab.calls.merge.length, 0, 'GET never merges');
@@ -1725,7 +1746,7 @@ test('a GitLab read failure blocks the merge page without leaking GitLab text', 
     const page = await ctx.page(await ctx.open());
     assert.equal(page.status, 409);
     const html = await page.text();
-    assert.match(html, /could not be reached/);
+    assert.match(html, /could not verify your identity/);
     assert.doesNotMatch(html, /<script>alert/);
     assert.equal(gitlab.calls.merge.length, 0);
   } finally {
@@ -1763,7 +1784,7 @@ test('GitLab rejections of the merge are read back, never retried and never cons
     }
   };
   for (const [code, status, pattern] of [
-    [401, 403, /may not be allowed/],
+    [401, 403, /sign in again/],
     [403, 403, /may not be allowed/],
     [404, 404, /HTTP 404/],
     [405, 409, /HTTP 405/],
@@ -2052,7 +2073,7 @@ test('the card has the Merge button only for a live, non-draft merge request wit
 });
 
 test('the watcher offers Merge only on live, non-draft cards with the flow enabled in rich mode', () => {
-  const flow = new ApproveServer({ gitlab: makeGitlab(), baseUrl: `${ORIGIN}/approve`, mergeEnabled: true });
+  const flow = new ApproveServer({ gitlab: makeGitlab(), baseUrl: `${ORIGIN}/approve`, mergeEnabled: true, oauth: { clientId: 'c', clientSecret: 's' } });
   const mr = { project: PROJECT, iid: IID, title: 'Example' };
   const details = { sha: SHA, draft: false, title: 'Example', detailedMergeStatus: 'mergeable' };
   const text = (w, opts, d = details) => JSON.stringify(w.buildMrCard(mr, d, opts));
@@ -2152,7 +2173,7 @@ test('a merge record can not smuggle itself in as an approval through the persis
 
 test('merging is off by default: no merge link, no button, and an existing link stops working', async () => {
   // Default: the server mints no merge link, the watcher shows no button.
-  const off = new ApproveServer({ gitlab: mergeableGitlab(), baseUrl: `${ORIGIN}/approve` });
+  const off = new ApproveServer({ gitlab: mergeableGitlab(), baseUrl: `${ORIGIN}/approve`, oauth: { clientId: 'c', clientSecret: 's' } });
   assert.equal(off.mergeEnabled, false);
   assert.equal(off.linkFor({ project: PROJECT, iid: IID, sha: SHA, action: 'merge' }), null);
   assert.ok(off.linkFor({ project: PROJECT, iid: IID, sha: SHA }), 'approve links are unaffected');
@@ -2166,7 +2187,9 @@ test('merging is off by default: no merge link, no button, and an existing link 
   }
 
   // On: the button appears.
-  const on = new ApproveServer({ gitlab: mergeableGitlab(), baseUrl: `${ORIGIN}/approve`, mergeEnabled: true });
+  const on = new ApproveServer({ gitlab: mergeableGitlab(), baseUrl: `${ORIGIN}/approve`, mergeEnabled: true, oauth: { clientId: 'c', clientSecret: 's' } });
+  // Without GitLab sign-in there is no Merge button: the merge would be made as the visitor.
+  assert.equal(new ApproveServer({ gitlab: mergeableGitlab(), baseUrl: `${ORIGIN}/approve`, mergeEnabled: true }).linkFor({ project: PROJECT, iid: IID, sha: SHA, action: 'merge' }), null);
   assert.match(card(on), /🔀 Merge/);
 
   // A merge link that exists (minted while it was on) does nothing while it is off:

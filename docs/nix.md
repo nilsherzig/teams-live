@@ -424,7 +424,8 @@ is shown with `gitlab.approve.merge_enabled` while at least one of the merge
 requests is open, not a draft and reported by GitLab as `mergeable`. Its page
 checks every one again like the single Merge page and offers only those that are
 still mergeable at the head commit the card showed; confirming merges them one
-after the other with the configured account, each once, never repeated. A merge
+after the other as the signed-in GitLab user (GitLab OAuth is required, so
+without it there is no **Merge all**), each once, never repeated. A merge
 request that GitLab no longer calls mergeable by its turn (for example one that
 needs a rebase after the previous merge) is skipped and reported. The actions
 use the optional
@@ -496,12 +497,14 @@ With `teams.rich_messages` on and the approval flow enabled, an open merge
 request card gets an "👍 Approve" button. The button opens a confirmation page;
 it never approves by itself.
 
-Approval and rebase require GitLab OAuth. The person confirming signs in and
-approves or rebases with their own GitLab account; GitLab checks that account's
-permissions (for a rebase: push access to the source branch). Without OAuth,
-approval buttons fail closed and no Rebase button is shown. Merge and reopen
-still use the service's configured GitLab account, and a 👍 reaction uses that
-account too.
+Every card action (approve, rebase, merge, reopen, and Merge all) requires
+GitLab OAuth. The person confirming signs in and acts with their own GitLab
+account: every read and the one write of an action use that person's token,
+never the service's configured account, not even as a fallback. GitLab checks
+that account's permissions (for a rebase: push access to the source branch).
+Without OAuth, approval buttons fail closed and no Rebase, Merge, Merge all or
+Reopen button is shown. Slash commands (`/rebase`, `/merge`, `/reopen`, ...)
+and a 👍 reaction still use the configured account.
 The link is a capability, so do not forward it to someone who should not be
 able to open its confirmation page.
 
@@ -603,17 +606,16 @@ The buttons of an open merge request card are, in this order, **🔁 Rebase**, *
 - The page uses the same pictures as the cards: GitLab icons for the state, the pipeline and auto-merge, the
   repository icon, and pictures for the author and the approvers (the Teams photo when known, else initials). They
   are embedded; the page's CSP allows `img-src data:` and nothing else.
-- Merge and reopen leave a comment on the merge request. It names the
-  signed-in GitLab user; only when nobody signed in does it carry the address
-  the request came from and where it is. GitLab records an approval and a
-  rebase directly under the user's own account, so those leave no comment.
+- The actions leave no comment on the merge request: GitLab records the
+  approval, rebase, merge and reopen directly under the signed-in user's own
+  account.
 
 #### Sign in with GitLab
 
 With `gitlab.approve.oauth` set, the page sends the visitor through GitLab's
 OAuth sign-in (scope `api`, authorization code with PKCE; the page never sees
 a password). The access token stays in the short-lived server-side session and
-is used for that person's approvals and rebases. The signed-in user is bound to the form,
+is used for that person's approvals, rebases, merges and reopens. The signed-in user is bound to the form,
 may be limited with `allowed_users`, cannot approve their own merge request,
 and is recorded by GitLab as the approver. A remembered identity alone cannot
 approve: opening a new approval session may require GitLab authorization again.
@@ -719,9 +721,10 @@ was not merged gets a "🔄 Reopen" button (never a merged, open or draft one). 
 uses its own capability links, with the same token, session, CSRF, Origin and
 single-use rules as an approval link, but without a head commit: the page checks
 that the merge request is still closed (an open one reports "Already open", a
-merged one is refused), and a confirmed POST reopens it with the configured
-GitLab account. After an unclear answer the state is read back before anything
-is reported or used up. The card is re-checked afterwards like after an
+merged one is refused), and a confirmed POST reopens it as the signed-in
+GitLab user (one PUT with their token, never resent). After an unclear answer
+the state is read back (with the same token) before anything is reported or
+used up. The card is re-checked afterwards like after an
 approval. Approval and reopen links of one merge request do not affect each other.
 
 #### Merging from a card
@@ -757,9 +760,10 @@ are not affected by, approve or reopen links.
   "merged elsewhere" and "closed".
 - Source-branch removal and squash follow the merge request's own settings. Auto
   merge ("when pipeline succeeds") is not used.
-- The merge is made with the configured GitLab account, not as the person
-  clicking. The page says so, and anyone holding the link can merge. Treat the
-  chat the card is posted in accordingly.
+- The merge is made as the signed-in GitLab user, with their own token (the
+  page names the account); GitLab's rules apply to that user. The read-back
+  after the PUT uses the same token. Without GitLab OAuth there is no Merge
+  button.
 - Merge links are stored under their own key (`mergeRecords`) in the state
   file. A build without this feature reads only `records`, so after a rollback
   it simply does not know the merge links (and keeps its approve and reopen

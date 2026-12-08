@@ -51,19 +51,33 @@ test('Merge all checks every member again and merges only the mergeable ones at 
   };
   const off = new ApproveServer({ gitlab, baseUrl: `${origin}/approve`, oauth: { clientId: 'cid', clientSecret: 'secret' } });
   assert.equal(off.batchLinkFor(items, 'merge'), null, 'no Merge all while merging is off');
+  assert.equal(new ApproveServer({ gitlab, baseUrl: `${origin}/approve`, mergeEnabled: true }).batchLinkFor(items, 'merge'), null, 'no Merge all without GitLab sign-in');
   const server = new ApproveServer({ gitlab, baseUrl: `${origin}/approve`, port: 0, mergeEnabled: true, mergePollMs: 0, mergePollAttempts: 1, sleep: async () => {}, oauth: { clientId: 'cid', clientSecret: 'secret' } });
   await server.start();
   const base = `http://127.0.0.1:${server.port}/approve`;
   const headers = { 'Content-Type': 'application/x-www-form-urlencoded', Origin: origin };
+  // GitLab as the visitor sees it: every read and the merges carry the visitor's own token, never the bot's.
+  const originalFetch = globalThis.fetch;
+  const tokens = new Set();
+  globalThis.fetch = async (url, options = {}) => {
+    const target = String(url);
+    if (!target.startsWith('https://gitlab.example.com/')) return originalFetch(url, options);
+    tokens.add(options.headers?.Authorization);
+    if (target.endsWith('/api/v4/user')) return Response.json({ id: 9, username: 'alice' });
+    const iid = /merge_requests\/(\d+)/.exec(target)?.[1];
+    if (target.endsWith('/merge') && options.method === 'PUT') return Response.json(await gitlab.mergeMrOnce('group/app', iid, JSON.parse(options.body)));
+    return Response.json(mrs[iid]);
+  };
   try {
     const url = server.batchLinkFor(items, 'merge');
     assert.equal(server.store.byToken(url.split('#')[1]).action, 'batch-merge');
     const boot = await fetch(`${base}/session`, { method: 'POST', headers, body: new URLSearchParams({ token: url.split('#')[1] }) });
     const sid = /tl_approve=([^;]+)/.exec(boot.headers.get('set-cookie'))[1];
     const cookie = `tl_approve=${sid}`;
-    for (const s of server.sessions.values()) s.user = { id: 9, username: 'alice', name: 'Alice Example' };
+    for (const s of server.sessions.values()) Object.assign(s, { user: { id: 9, username: 'alice', name: 'Alice Example' }, accessToken: 'user-token' });
     mrs[2] = { ...mrs[2], detailed_merge_status: 'not_approved' };
     const page = await (await fetch(`${base}/confirm`, { headers: { Cookie: cookie } })).text();
+    assert.match(page, /as your GitLab account <code>alice<\/code>/);
     assert.match(page, /❌ 1 of 2 merge request\(s\) cannot be merged right now/);
     assert.match(page, /🔀 Merge 1 eligible/);
     assert.deepEqual(merges, [], 'opening the page merges nothing');
@@ -76,7 +90,8 @@ test('Merge all checks every member again and merges only the mergeable ones at 
     assert.deepEqual(merges, [{ project: 'group/app', iid: '1', sha }], 'only what the page offered is merged');
     assert.match(result, /❌ 1 of 2 merge request\(s\) were not merged/);
     assert.match(result, /Not offered on the confirmation page/);
-  } finally { await server.stop(); }
+    assert.deepEqual([...tokens], ['Bearer user-token'], 'only the visitor\'s token reached GitLab');
+  } finally { globalThis.fetch = originalFetch; await server.stop(); }
 });
 
 test('bulk confirmation rechecks heads and approves only the still-valid item', async () => {
