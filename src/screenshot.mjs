@@ -65,6 +65,72 @@ export class ScreenshotClient {
     }
   }
 
+  /**
+   * What a link preview needs from a page that a plain fetch could not give (a single-page app):
+   * the rendered page's title, description, site name, picture and icon, plus a screenshot of the
+   * top of the page, scaled down in the browser to a small JPEG data URI that fits into a card
+   * (`maxDataBytes`; the quality is lowered until it fits, and it is left out when it never does).
+   * Returns `{title, description, site, image, icon, screenshot}` or null.
+   */
+  async capturePreview(targetUrl, { width = 1200, height = 630, thumbWidth = 400, maxDataBytes = 16000, timeoutMs = 20000 } = {}) {
+    if (!this.isConfigured()) return null;
+    const thumbHeight = Math.round((thumbWidth * height) / width);
+    const script = `async ({ page }) => {
+      await page.setViewportSize({ width: ${width}, height: ${height} });
+      try { await page.waitForLoadState('load', { timeout: 9000 }); } catch {}
+      await new Promise((r) => setTimeout(r, 1500));
+      const meta = await page.evaluate(() => {
+        const m = (k) => document.querySelector('meta[property="' + k + '"], meta[name="' + k + '"]')?.content || '';
+        const icon = document.querySelector('link[rel~="apple-touch-icon"], link[rel~="icon"][href$=".png"], link[rel~="icon"]');
+        return {
+          title: m('og:title') || m('twitter:title') || document.title || '',
+          description: m('og:description') || m('twitter:description') || m('description') ||
+            ([...document.querySelectorAll('article p, main p, p')].map((p) => p.innerText.trim()).find((t) => t.length >= 60) || ''),
+          site: m('og:site_name') || '',
+          image: m('og:image') || m('twitter:image') || '',
+          icon: icon ? icon.href : '',
+        };
+      });
+      const shot = (await page.screenshot({ type: 'jpeg', quality: 80 })).toString('base64');
+      const screenshot = await page.evaluate(async ({ shot, w, h, max }) => {
+        const img = new Image();
+        img.src = 'data:image/jpeg;base64,' + shot;
+        await img.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+        for (const q of [0.7, 0.55, 0.4, 0.3]) {
+          const uri = canvas.toDataURL('image/jpeg', q);
+          if (uri.length <= max) return uri;
+        }
+        return '';
+      }, { shot, w: ${thumbWidth}, h: ${thumbHeight}, max: ${maxDataBytes} });
+      return { ...meta, screenshot };
+    }`;
+    try {
+      const resp = await fetch(`${this.url}/api/run`, {
+        method: 'POST',
+        headers: { 'X-Browser-Cluster-Secret': this.getSecret(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: targetUrl, keep_open: false, persistent: false, timeout_ms: timeoutMs, script, ...(this.profile ? { profile: this.profile } : {}) }),
+        signal: AbortSignal.timeout(timeoutMs + 5000),
+      });
+      if (!resp.ok) {
+        log.warn(`browser-daemon run HTTP ${resp.status} for a link preview of ${targetUrl}`);
+        return null;
+      }
+      const data = await resp.json();
+      if (!data.ok || !data.result || typeof data.result !== 'object') {
+        log(`Link preview run failed for ${targetUrl}: ${data.error || 'no result'}`);
+        return null;
+      }
+      return data.result;
+    } catch (err) {
+      log(`Error rendering a link preview of ${targetUrl}: ${err.message}`);
+      return null;
+    }
+  }
+
   async capture(targetUrl, { width = 480, height = 200, quality = 55, timeoutMs = 15000 } = {}) {
     if (!this.isConfigured()) {
       return null;

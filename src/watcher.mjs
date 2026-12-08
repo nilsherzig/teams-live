@@ -16,6 +16,7 @@ import {
   sendDirectMessage,
   updateReply,
   editOriginalMessage,
+  appendCardToMessage,
   appendThumbnailToMessage,
   getThreadMessages,
   getMessage,
@@ -72,6 +73,7 @@ import {
   formatSearchResultsList,
   formatWhereisCard,
 } from './users.mjs';
+import { buildLinkPreviewCard, linkPreviewMarkdown, resolveLinkPreview } from './link-preview.mjs';
 import { SnakeGame } from './snake.mjs';
 import {
   TV_CONTROL_ACTIONS,
@@ -2289,7 +2291,8 @@ export class MergeRequestWatcher {
   }
 
   async maybeAttachLinkThumbnail(event) {
-    if (!this.screenshot?.isConfigured?.()) return;
+    // Rich mode: a preview card (link-preview.mjs), the browser only as a fallback. Regular mode: the screenshot.
+    if (!this.richMessages && !this.screenshot?.isConfigured?.()) return;
     if (!event.conversationId || !event.messageId) return;
     if (!this.isSenderSelf(event)) return;
 
@@ -2308,6 +2311,24 @@ export class MergeRequestWatcher {
       this.thumbnailEditedMessageIds.delete(iter.next().value);
     }
     recordBotMessageId(msgId);
+
+    if (this.richMessages) {
+      const meta = await resolveLinkPreview(targetUrl, { screenshot: this.screenshot });
+      const card = meta ? buildLinkPreviewCard(meta) : null;
+      if (!card) {
+        log.debug(`[thumbnail] No preview for ${targetUrl}`);
+        return;
+      }
+      let message = makeRichMessage(linkPreviewMarkdown(meta), card);
+      if (richMessageWireBytes(message) > MAX_CARD_BYTES) {
+        // Only an embedded screenshot can make it this large: the card goes without it.
+        message = makeRichMessage(linkPreviewMarkdown(meta), buildLinkPreviewCard({ ...meta, screenshot: '' }));
+      }
+      const result = await appendCardToMessage(event.conversationId, event.messageId, event.content, event.rawHtml, message);
+      if (result?.ok) log(`[thumbnail] Attached a link preview card to message ${msgId}`);
+      else log(`[thumbnail] Failed to edit message ${msgId}: ${result?.error?.message || result?.error || 'unknown error'}`);
+      return;
+    }
 
     log.debug(`[thumbnail] Capturing screenshot for unrecognized link ${targetUrl} in message ${msgId}...`);
     const thumbData = await this.screenshot.capture(targetUrl);

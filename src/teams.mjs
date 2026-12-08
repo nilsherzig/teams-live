@@ -1026,6 +1026,26 @@ export async function appendThumbnailToMessage(
 }
 
 /**
+ * Adds a card under a message of one's own by editing it: the text stays as it
+ * was written, the card (a rich message, see makeRichMessage) follows it. Teams'
+ * own link preview is switched off for the message (`links: []`), so the card
+ * is the only one.
+ */
+export async function appendCardToMessage(conversationId, serverMessageId, originalContent, originalRawHtml, message) {
+  recordBotMessageId(serverMessageId);
+  let baseHtml = (originalRawHtml || '').trim();
+  if (!baseHtml) baseHtml = `<p>${escapeHtml((originalContent || '').trim())}</p>`;
+  const attachment = buildCardAttachment(message);
+  const html = `${baseHtml}${attachment.tag}<span style="display:none">${BOT_WATERMARK}</span>`;
+  const options = { properties: { cards: attachment.cards, links: '[]', files: '[]' } };
+  const result = await retrySendWithRecovery(() => transport.editMessage(conversationId, String(serverMessageId), html, 'html', options));
+  if (!result.ok) {
+    log.error(`appendCardToMessage failed for ${serverMessageId} in ${conversationId}:`, result.error?.message || result.error);
+  }
+  return result;
+}
+
+/**
  * Edits the original message sent by self to include the card markdown.
  * Preserves the original URL link and appends the rendered card HTML.
  */
