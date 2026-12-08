@@ -16,6 +16,7 @@ Real-time Microsoft Teams bot and watcher daemon integrated with GitLab, Jira, C
 - **Push Notifications & Trouter Integration**: Listens for live Teams events via Trouter websockets with automatic token refresh and self-healing authentication.
 - **GitLab MR Tracking**: Monitors merge requests linked in watched chats, automatically reflects status via reactions (👀 pending review, 👍 approved, ❌ CI failure, ✅ merged), and posts/updates in-place comments for CI results, rebase requirements, and merges.
 - **OpsGenie Integration**: Lists open alerts across CKS queues (On-Call & Support) sorted by priority with active on-duty personnel.
+- **OpsGenie Notices (optional)**: A card in a chat for every new alert (kept up to date, with Acknowledge and Close buttons through the dashboard) and a handover card when the on-call rotation changes ([docs](docs/nix.md#opsgenie-notices)).
 - **Jira Integration**: Displays active sprint task breakdowns (To Do, In Progress, In Review).
 - **YouTrack Integration**: Ticket links and merge request tickets of projects already in YouTrack get the same cards as Jira tickets; Jira keeps the rest while projects move over.
 - **Confluence Integration**: Detects linked Confluence docs in watched chats and replies with page title, link, space, and author; includes `/doc` command lookup.

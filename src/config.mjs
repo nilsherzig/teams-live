@@ -583,6 +583,22 @@ export function loadConfig(configPath) {
       '5a044893-0255-4246-8606-8e76949a861d',
     base_url: (getString(fileConfig.opsgenie?.base_url) || process.env.OPSGENIE_BASE_URL || 'https://api.eu.opsgenie.com/v2').replace(/\/+$/, ''),
     web_base_url: (getString(fileConfig.opsgenie?.web_base_url) || process.env.OPSGENIE_WEB_BASE_URL || 'https://germanedgecloudgmbh.app.opsgenie.com').replace(/\/+$/, ''),
+    // Cards in a chat for new alerts and for on-call handovers (src/opsgenie-notify.mjs). Both off by default.
+    notify: {
+      alerts: {
+        enable: fileConfig.opsgenie?.notify?.alerts?.enable === true || process.env.OPSGENIE_NOTIFY_ALERTS === '1',
+        conversation: getString(fileConfig.opsgenie?.notify?.alerts?.conversation) || process.env.OPSGENIE_NOTIFY_ALERTS_CONVERSATION || '48:notes',
+        min_priority: getString(fileConfig.opsgenie?.notify?.alerts?.min_priority) || 'P5',
+        queues: Array.isArray(fileConfig.opsgenie?.notify?.alerts?.queues) ? fileConfig.opsgenie.notify.alerts.queues.map(String) : ['oncall', 'support'],
+        interval_seconds: Number(fileConfig.opsgenie?.notify?.alerts?.interval_seconds ?? 60),
+      },
+      oncall: {
+        enable: fileConfig.opsgenie?.notify?.oncall?.enable === true || process.env.OPSGENIE_NOTIFY_ONCALL === '1',
+        conversation: getString(fileConfig.opsgenie?.notify?.oncall?.conversation) || process.env.OPSGENIE_NOTIFY_ONCALL_CONVERSATION || '48:notes',
+        schedules: Array.isArray(fileConfig.opsgenie?.notify?.oncall?.schedules) ? fileConfig.opsgenie.notify.oncall.schedules : null,
+        interval_seconds: Number(fileConfig.opsgenie?.notify?.oncall?.interval_seconds ?? 300),
+      },
+    },
   };
 
   const homeAssistant = {

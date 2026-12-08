@@ -8,6 +8,7 @@ import { YouTrackClient } from './youtrack.mjs';
 import { routeIssueTrackers } from './issue-trackers.mjs';
 import { ConfluenceClient } from './confluence.mjs';
 import { OpsGenieClient, humanizeRecipient } from './opsgenie.mjs';
+import { OpsGenieNotifier } from './opsgenie-notify.mjs';
 import { GitHubClient } from './github.mjs';
 import { getCalendarView } from './teams.mjs';
 import { HRWorksClient } from './hrworks.mjs';
@@ -313,6 +314,7 @@ async function main() {
   let webhookServer = null;
   let webhookReconciler = null;
   let approveServer = null;
+  let opsgenieNotifier = null;
 
   const hrworks = new HRWorksClient({
     ...config.home_assistant,
@@ -355,6 +357,7 @@ async function main() {
       log(`Failed to send shutdown announcement: ${err.message}`);
     }
     webhookReconciler?.stop();
+    opsgenieNotifier?.stop();
     if (webhookServer) {
       await webhookServer.stop().catch((e) => log(`Error stopping webhook server: ${e.message}`));
     }
@@ -557,6 +560,26 @@ async function main() {
   // Who the bot's GitLab accounts are, so MR cards can show who an approval was made for.
   watcher.refreshBotNames().catch(() => {});
   watcher.startPolling();
+
+  // OpsGenie notices: new alerts and on-call handovers as cards in a chat (both off by default).
+  const notifyCfg = config.opsgenie.notify || {};
+  if (opsgenie.isConfigured() && (notifyCfg.alerts?.enable || notifyCfg.oncall?.enable)) {
+    // The Acknowledge and Close buttons open the alert on the dashboard, which acts as the signed-in visitor.
+    const dashBase = approveServer?.dashboard && apCfg?.base_url ? new URL(approveServer.dashPath, apCfg.base_url).href : '';
+    const alertLink = (alert, action) =>
+      dashBase && /^[A-Za-z0-9-]{1,80}$/.test(String(alert.id || '')) ? `${dashBase}#alerts?alert=${encodeURIComponent(alert.id)}&act=${action}` : '';
+    const scheduleUrl = `${opsgenie.webBaseUrl}/schedule/whoIsOnCall`;
+    opsgenieNotifier = new OpsGenieNotifier({
+      opsgenie,
+      stateFile: config.gitlab?.state_dir ? path.join(config.gitlab.state_dir, 'opsgenie-notify.json') : null,
+      alerts: notifyCfg.alerts,
+      oncall: notifyCfg.oncall,
+      send: (conv, payload) => watcher.opsGenieNotice(conv, payload, { alertLink, scheduleUrl }),
+      edit: (conv, messageId, payload) => watcher.opsGenieNotice(conv, payload, { messageId, alertLink, scheduleUrl }),
+      log: (msg) => log(msg),
+    });
+    opsgenieNotifier.start();
+  }
 
   // Startup announcement (self-chat only)
   watcher.sendStartupAnnouncement().catch((err) => {

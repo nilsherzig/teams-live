@@ -887,6 +887,90 @@ export function buildOpsGenieAlertCard(alert) {
   });
 }
 
+/** A date for a card in the configured time zone ("Tue 8 Dec, 09:00"), '' for none. */
+export function cardTime(iso, timeZone = 'Europe/Berlin') {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return '';
+  try {
+    return new Intl.DateTimeFormat('en-GB', { timeZone, weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).format(t);
+  } catch {
+    return new Date(t).toISOString().slice(0, 16).replace('T', ' ');
+  }
+}
+
+/**
+ * A new OpsGenie alert posted to a chat (the alert notices), kept up to date in place: the container turns red for
+ * P1/P2, amber for P3, green once closed. `actions` are the buttons ({title, url}); the caller leaves out what does
+ * not apply (no Acknowledge once acknowledged, nothing but the OpsGenie link once closed).
+ */
+export function buildOpsGenieNoticeCard(alert, { actions = [], timeZone = 'Europe/Berlin', avatars = {}, profiles = null } = {}) {
+  const status = str(alert.status).toLowerCase() || 'open';
+  const closed = status === 'closed';
+  const priority = (str(alert.priority) || 'P3').toUpperCase();
+  const style = closed ? 'good' : priority === 'P1' || priority === 'P2' ? 'attention' : priority === 'P3' ? 'warning' : 'emphasis';
+  const report = alert.report || {};
+  const who = (s) => str(s).replace(/@.*$/, '').split('.').map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(' ');
+  const owner = str(alert.owner);
+  const state = closed
+    ? `Closed${report.closedBy ? ` by ${who(report.closedBy)}` : ''}`
+    : alert.acknowledged
+      ? `Acknowledged${report.acknowledgedBy ? ` by ${who(report.acknowledgedBy)}` : ''}`
+      : 'Waiting for someone to acknowledge it';
+  const tags = (alert.tags || []).slice(0, 8).map(str).filter(Boolean);
+  const description = str(alert.description).replace(/\s+\n/g, '\n');
+  const extraItems = description
+    ? [textBlock(description.length > 600 ? `${description.slice(0, 600)}…` : description, { size: 'Small', isSubtle: true, spacing: 'Medium', maxLines: 6 })]
+    : [];
+  return assembleCard({
+    service: 'opsgenie',
+    kind: alert.queue ? `Alert · ${alert.queue}` : 'Alert',
+    style,
+    title: `${OPSGENIE_PRIORITY_ICONS[priority] || '⚠️'} ${alert.message || 'Alert'}`,
+    titleUrl: alert.url,
+    ref: alert.tinyId ? { text: `#${alert.tinyId}`, url: alert.url } : null,
+    badges: [opsGeniePriorityBadge(priority), opsGenieStatusBadge(alert), alert.count > 1 ? { text: `${alert.count}×`, style: 'emphasis' } : null],
+    facts: [
+      ['State', state],
+      owner ? personFact('Owner', who(owner), [who(owner)], avatars, '', null, false, [], profiles) : null,
+      ['Source', str(alert.source)],
+      ['Entity', str(alert.entity)],
+      ['Created', cardTime(alert.createdAt, timeZone)],
+      ['Tags', tags.join(', ')],
+    ].filter(Boolean),
+    extraItems,
+    actions,
+    fallbackText: alert.fallbackText,
+  });
+}
+
+/**
+ * The on-call handover: who is on duty now (large, with pictures), who handed over, until when, and who is next.
+ * `change` comes from the notifier: `{schedule: {label}, now: [{name}], before: [{name}], until, next: {name, start}}`.
+ */
+export function buildOnCallHandoverCard(change, { avatars = {}, timeZone = 'Europe/Berlin', scheduleUrl = '', fallbackText } = {}) {
+  const now = (change.now || []).map((p) => str(p.name)).filter(Boolean);
+  const before = (change.before || []).map((p) => str(p.name)).filter(Boolean);
+  const label = str(change.schedule?.label) || 'On-call';
+  const title = now.length ? `📟 ${now.join(' & ')} ${now.length > 1 ? 'are' : 'is'} now on call` : '📴 Nobody is on call';
+  const people = (title, names) => (names.length ? personFact(title, names.join(', '), names, avatars, '', null, names.length > 1) : [title, 'Nobody']);
+  return assembleCard({
+    service: 'opsgenie',
+    kind: `On-call · ${label}`,
+    style: now.length ? 'accent' : 'warning',
+    title,
+    titleUrl: safeHttpUrl(scheduleUrl) || undefined,
+    subtitle: `Handover on the ${label} rotation`,
+    facts: [
+      people('On call', now),
+      people('Handed over by', before),
+      ['Until', cardTime(change.until, timeZone)],
+      change.next ? ['Next', `${str(change.next.name)} · ${cardTime(change.next.start, timeZone)}`] : null,
+    ].filter(Boolean),
+    actions: scheduleUrl ? [{ title: '📅 Schedule', url: scheduleUrl }] : [],
+    fallbackText,
+  });
+}
+
 /** Confluence page. */
 export function buildConfluencePageCard(page) {
   const space = page.spaceName ? `${page.spaceName}${page.spaceKey ? ` (${page.spaceKey})` : ''}` : page.spaceKey;

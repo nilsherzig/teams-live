@@ -159,6 +159,8 @@ All keys are optional. Defaults are in [`src/config.mjs`](../src/config.mjs).
 | `opsgenie.on_call_key`, `.support_key`, `.edge_key` | OpsGenie API keys for `/alerts` and `/oncall`. |
 | `opsgenie.on_call_schedule_id`, `.support_schedule_id` | Schedules for `/oncall`. |
 | `opsgenie.base_url`, `.web_base_url` | OpsGenie API and web URLs. |
+| `opsgenie.notify.alerts` | Cards for new alerts in a chat, off by default; see [OpsGenie notices](#opsgenie-notices). |
+| `opsgenie.notify.oncall` | A handover card in a chat when someone else goes on call, off by default; see [OpsGenie notices](#opsgenie-notices). |
 | `opsgenie.on_call_key_url`, `.support_key_url` | Where a dashboard visitor creates their own API key for each team (linked from Settings, next to the key fields). Without them the links go to OpsGenie's documentation. |
 | `home_assistant.url`, `.token_file` | Home Assistant with the HR WORKS integration, for `/whereis`. |
 | `home_assistant.hrworks_batch_size` | Organizational units per HR WORKS request when prefetching the company (4). Keep each request under the proxy timeout. |
@@ -220,6 +222,40 @@ expired/restored messages are suppressed until it was healthy for
 changes (or by one "still failing" message if it stays broken). Only the
 notifications are dampened, never the health status. The state is kept in
 `service-alerts.json` in the state directory.
+
+### OpsGenie notices
+
+Two optional notices post OpsGenie events to a chat as cards (they need `teams.rich_messages`):
+
+```nix
+opsgenie.notify = {
+  alerts = {
+    enable = true;
+    conversation = "48:notes";  # the chat; default: the Notes self-chat
+    min_priority = "P3";        # P1..P5 (default P5: every alert)
+    queues = [ "oncall" "support" ];  # of oncall, support, edge (default: oncall and support)
+    interval_seconds = 60;
+  };
+  oncall = {
+    enable = true;
+    conversation = "19:...@thread.v2";
+    # default: the on-call and support schedules (`on_call_schedule_id`, `support_schedule_id`)
+    schedules = [ { id = "<schedule id>"; label = "CKS On-Call"; queue = "oncall"; } ];
+    interval_seconds = 300;
+  };
+};
+```
+
+- **Alerts.** Every new open alert of the queues gets a card: priority and state badges, owner, source,
+  entity, tags and the start of the description, coloured by priority. The card is edited in place when the
+  alert is acknowledged, changes owner or closes (then it turns green and says who closed it). **Acknowledge**
+  and **Close** open the alert on the [dashboard](#dashboard), which asks for confirmation and acts as the
+  signed-in visitor (with their own OpsGenie key when they set one); without the dashboard only the OpsGenie
+  link is shown. An alert that drops out of the open lists counts as closed only when every queue could be read.
+- **On-call.** When the people on duty of a schedule change (any rotation; overrides included), a card names
+  who is on call now, who handed over, until when, and who is next.
+- The first poll only records what is open and who is on duty: nothing already there is announced. The state is
+  kept in `opsgenie-notify.json` in the state directory, so a restart repeats nothing.
 
 ## GitLab webhook
 

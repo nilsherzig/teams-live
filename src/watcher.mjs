@@ -46,6 +46,9 @@ import {
   buildJiraIssueCard,
   buildOnCallCard,
   buildOpsGenieAlertCard,
+  buildOpsGenieNoticeCard,
+  buildOnCallHandoverCard,
+  cardTime,
   buildConfluencePageCard,
   buildCodePreviewCard,
   formatCodePreviewMarkdown,
@@ -3681,6 +3684,55 @@ export class MergeRequestWatcher {
     ];
 
     return lines.map((l) => (l || '').trim()).filter(Boolean).join('\n\n').trim();
+  }
+
+  /**
+   * An OpsGenie notice (src/opsgenie-notify.mjs) as a card: `{kind: 'alert', alert}` or `{kind: 'oncall', change}`.
+   * Sends it, answering the server message id (null on failure), or with `messageId` edits that message in place,
+   * answering whether it worked. `alertLink(alert, action)` gives the dashboard link of an Acknowledge or Close
+   * button ('' for none).
+   */
+  async opsGenieNotice(conversationId, payload, { messageId = null, alertLink = () => '', scheduleUrl = '' } = {}) {
+    const timeZone = this.config.gitlab?.approve?.dashboard?.time_zone || 'Europe/Berlin';
+    let message;
+    if (payload.kind === 'alert') {
+      const alert = payload.alert;
+      const owner = alert.owner ? humanizeRecipient(alert.owner) : '';
+      const data = { ...alert, owner };
+      if (owner) await this.prefetchAvatars(data).catch(() => {});
+      const open = String(alert.status || 'open') !== 'closed';
+      const actions = [
+        open && !alert.acknowledged && alertLink(alert, 'acknowledge') ? { title: '✅ Acknowledge', url: alertLink(alert, 'acknowledge') } : null,
+        open && alertLink(alert, 'close') ? { title: '✖️ Close', url: alertLink(alert, 'close') } : null,
+        alert.url ? { title: '🔗 OpsGenie', url: alert.url } : null,
+      ].filter(Boolean);
+      const text = this.formatOpsGenieAlertMessage(data);
+      message = this.richMessage(text, () =>
+        buildOpsGenieNoticeCard(data, { actions, timeZone, avatars: owner ? this.cardAvatars({ owner }) : {}, profiles: owner ? this.cardProfiles({ owner }) : null })
+      );
+    } else {
+      const { change } = payload;
+      const names = (list) => (list || []).map((p) => p.name).filter(Boolean);
+      const text =
+        `📟 **${change.schedule?.label || 'On-call'}**: ${names(change.now).join(' & ') || 'nobody'} ${change.now?.length > 1 ? 'are' : 'is'} now on call` +
+        (change.before?.length ? ` (handed over by ${names(change.before).join(' & ')})` : '') +
+        (change.next ? `\n\nNext: ${change.next.name} · ${cardTime(change.next.start, timeZone)}` : '');
+      const people = [...(change.now || []), ...(change.before || [])];
+      let avatars = {};
+      if (this.richMessages && this.avatarService && !this.suppressAvatars) {
+        avatars = await this.avatarService.avatarsFor(people).catch(() => ({}));
+        for (const p of people) if (!isImageDataUri(avatars[p.name])) avatars[p.name] = fallbackAvatar(p.name);
+      }
+      message = this.richMessage(text, () => buildOnCallHandoverCard(change, { avatars, timeZone, scheduleUrl, fallbackText: text }));
+    }
+    if (messageId) {
+      const r = await editOriginalMessage(conversationId, messageId, '', message);
+      return Boolean(r?.ok);
+    }
+    const r = await sendDirectMessage(conversationId, message);
+    if (!r?.ok) return null;
+    const id = r.value?.timestamp ?? r.value?.messageId;
+    return id ? String(id) : null;
   }
 
   opsGenieOwnerText(alert) {
