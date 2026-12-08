@@ -176,3 +176,21 @@ test('cards: the handover card lists several people one per line, each next to t
   assert.deepEqual(value.map((chip) => chip.columns.at(-1).items[0].text), ['John Roe', 'Jane Doe']);
   assert.ok(value.every((chip) => chip.columns.some((c) => c.items[0].type === 'Image')));
 });
+
+test('on-call: a gap with nobody on duty and the same person coming back send nothing', async () => {
+  const og = fakeOpsGenie({ duty: { 'sched-oncall': ['jane.doe@example.test'], 'sched-support': ['max.mustermann@example.test'] }, shifts: [] });
+  const r = recorder();
+  const n = new OpsGenieNotifier({ opsgenie: og, oncall: { enable: true, conversation: 'kteam' }, send: r.send, edit: r.edit, now: () => Date.parse('2026-12-08T08:00:00Z') });
+  await n.checkOnCall();
+  og.duty['sched-support'] = [];
+  await n.checkOnCall();
+  og.duty['sched-support'] = ['max.mustermann@example.test'];
+  await n.checkOnCall();
+  assert.equal(r.sent.length, 0);
+  og.duty['sched-support'] = [];
+  await n.checkOnCall();
+  og.duty['sched-support'] = ['erika.musterfrau@example.test'];
+  await n.checkOnCall();
+  assert.equal(r.sent.length, 1);
+  assert.deepEqual(r.sent[0].payload.change.before.map((p) => p.name), ['Max Mustermann']);
+});

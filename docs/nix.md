@@ -254,7 +254,8 @@ opsgenie.notify = {
   signed-in visitor (with their own OpsGenie key when they set one); without the dashboard only the OpsGenie
   link is shown. An alert that drops out of the open lists counts as closed only when every queue could be read.
 - **On-call.** When the people on duty of a schedule change (any rotation; overrides included), a card names
-  who is on call now, who handed over, until when, and who is next.
+  who is on call now, who handed over, until when, and who is next. A new shift of the same people sends
+  nothing, and neither does a gap with nobody on duty (a business-hours schedule at night).
 - The first poll only records what is open and who is on duty: nothing already there is announced. The state is
   kept in `opsgenie-notify.json` in the state directory, so a restart repeats nothing.
 

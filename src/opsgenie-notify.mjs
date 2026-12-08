@@ -9,7 +9,8 @@ import { humanizeRecipient } from './opsgenie.mjs';
  * - **Alerts**: a card for every new open alert of the configured queues, at the minimum priority or higher. The
  *   card is edited in place when the alert is acknowledged, changes owner or closes, so the chat shows its state.
  * - **On-call**: a handover card whenever the people on duty of a schedule change (any rotation, overrides
- *   included: OpsGenie's on-call answer is the final one).
+ *   included: OpsGenie's on-call answer is the final one). A new shift of the same people and a gap with nobody
+ *   on duty (outside business hours) send nothing.
  *
  * Nothing is announced for what already existed when the notifier first ran: the first poll only records it.
  * State (the alerts with their card message ids, the people on duty per schedule) is kept in its own file, so a
@@ -241,6 +242,9 @@ export class OpsGenieNotifier {
         continue;
       }
       const now = dutyKey(recipients);
+      // A gap with nobody on duty (a business-hours schedule at night) is no handover: the last people stay
+      // recorded, so the same person coming back the next morning is not announced either.
+      if (now.length === 0) continue;
       const before = this.state.duty[s.id];
       if (before && JSON.stringify(before.people) === JSON.stringify(now)) continue;
       this.state.duty[s.id] = { people: now, since: this.now() };
