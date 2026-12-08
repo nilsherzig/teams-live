@@ -284,6 +284,17 @@ export function ago(iso, now = Date.now()) {
 // --- pictures (inline: the CSP allows no images from elsewhere) ---
 
 const svg = (d, cls = 'di') => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${d}</svg>`;
+/** GitLab's own icons (@gitlab/svgs, MIT): 16px, one filled path in the current colour. */
+const glIcon = (d) => `<svg class="gli" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path fill="currentColor" fill-rule="evenodd" clip-rule="evenodd" d="${d}"/></svg>`;
+/** The state of a merge request as GitLab draws it. */
+export const MR_STATE_ICONS = {
+  open: glIcon('M10.34 1.22a.75.75 0 00-1.06 0L7.53 2.97 7 3.5l.53.53 1.75 1.75a.75.75 0 101.06-1.06l-.47-.47h.63c.69 0 1.25.56 1.25 1.25v4.614a2.501 2.501 0 101.5 0V5.5a2.75 2.75 0 00-2.75-2.75h-.63l.47-.47a.75.75 0 000-1.06zM13.5 12.5a1 1 0 11-2 0 1 1 0 012 0zm-9 0a1 1 0 11-2 0 1 1 0 012 0zm1.5 0a2.5 2.5 0 11-3.25-2.386V5.886a2.501 2.501 0 111.5 0v4.228A2.501 2.501 0 016 12.5zm-1.5-9a1 1 0 11-2 0 1 1 0 012 0z'),
+  merged: glIcon('M5.5 3.5a1 1 0 11-2 0 1 1 0 012 0zm-.044 2.31a2.5 2.5 0 10-1.706.076v4.228a2.501 2.501 0 101.5 0V8.373a5.735 5.735 0 003.86 1.864 2.501 2.501 0 10.01-1.504 4.254 4.254 0 01-3.664-2.922zM11.5 10.5a1 1 0 100-2 1 1 0 000 2zm-6 2a1 1 0 11-2 0 1 1 0 012 0z'),
+  closed: glIcon('M1.22 1.22a.75.75 0 011.06 0L3.5 2.44l1.22-1.22a.75.75 0 011.06 1.06L4.56 3.5l1.22 1.22a.75.75 0 01-1.06 1.06L3.5 4.56 2.28 5.78a.75.75 0 01-1.06-1.06L2.44 3.5 1.22 2.28a.75.75 0 010-1.06zM7.5 3.5a.75.75 0 01.75-.75h2.25a2.75 2.75 0 012.75 2.75v4.614a2.501 2.501 0 11-1.5 0V5.5c0-.69-.56-1.25-1.25-1.25H8.25a.75.75 0 01-.75-.75zm5 10a1 1 0 100-2 1 1 0 000 2zm-8-1a1 1 0 11-2 0 1 1 0 012 0zm1.5 0a2.5 2.5 0 11-3.25-2.386V7.75a.75.75 0 011.5 0v2.364A2.501 2.501 0 016 12.5z'),
+  draft: glIcon('M14.287.303a1 1 0 111.415 1.414l-.707.708L13.58 1.01l.707-.707zm0 2.829l-6.873 6.873H6V8.59l6.873-6.874 1.415 1.415zM3 13.5a.5.5 0 01-.5-.5V3a.5.5 0 01.5-.5h6.25a.75.75 0 000-1.5H3a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2V6.75a.75.75 0 00-1.5 0V13a.5.5 0 01-.5.5H3z'),
+  locked: glIcon('M4 5a4 4 0 118 0v1h1a1 1 0 011 1v7a1 1 0 01-1 1H3a1 1 0 01-1-1V7a1 1 0 011-1h1V5zm6.5 0v1h-5V5a2.5 2.5 0 015 0zm-7 2.5v6h9v-6h-9zM9 12V9H7v3h2z'),
+};
+
 export const ICONS = {
   overview: svg('<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>'),
   mrs: svg('<circle cx="6" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="19" r="2.2"/><path d="M6 7.2v9.6M18 16.8V9a3 3 0 0 0-3-3h-4"/><path d="M13 3.8L10.8 6 13 8.2"/>'),
@@ -789,8 +800,9 @@ const facts = (rows) => `<dl class="dfacts">${rows.filter(([, v]) => v).map(([k,
 /**
  * Jira wiki markup (what the REST API v2 returns for a description) as safe HTML. Everything is escaped first;
  * only known markup becomes tags: headings (h1.-h6.), bulleted and numbered lists (nested), {code}/{noformat}
- * blocks, quotes (bq. and {quote}), tables, *bold*, _italic_, -strike-, {{monospace}} and [text|url] links
- * (http(s) only). Anything else stays visible as text.
+ * blocks, quotes (bq. and {quote}), tables, *bold*, _italic_, -strike-, +underline+ (also in the brace form Jira
+ * writes where the mark touches other text, {*}bold{*}), {{monospace}}, `code` (common in pasted Markdown) and
+ * [text|url] links (http(s) only). Anything else stays visible as text.
  */
 export function jiraWikiToHtml(src) {
   const lines = String(src ?? '').replace(/\r\n?/g, '\n').split('\n');
@@ -799,7 +811,12 @@ export function jiraWikiToHtml(src) {
   let list = [];
   const inline = (text) => {
     const codes = [];
-    let t = escapeHtml(text).replace(/\{\{(.+?)\}\}/g, (_, c) => `\u0000${codes.push(c) - 1}\u0000`);
+    let t = escapeHtml(text)
+      .replace(/\{\{(.+?)\}\}/g, (_, c) => `\u0000${codes.push(c) - 1}\u0000`)
+      .replace(/`([^`\n]+)`/g, (_, c) => `\u0000${codes.push(c) - 1}\u0000`);
+    // Jira's brace form ({*}bold{*}), also with an escaped brace (\{*}) as some editors write it.
+    const BRACE = { '*': 'strong', _: 'em', '-': 'del', '+': 'ins' };
+    t = t.replace(/\\?\{([*_+-])\}(.+?)\\?\{\1\}/g, (_, mark, body) => `<${BRACE[mark]}>${body}</${BRACE[mark]}>`);
     t = t.replace(/\[([^\]|]*?)\|?([^\]|]+)\]/g, (whole, label, target) => {
       const raw = target.replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"');
       const href = webLink(raw.trim());
@@ -809,7 +826,8 @@ export function jiraWikiToHtml(src) {
     t = t
       .replace(/(^|[\s(>])\*(?=\S)([^*\n]*?\S)\*(?=$|[\s.,;:!?)<])/g, '$1<strong>$2</strong>')
       .replace(/(^|[\s(>])_(?=\S)([^_\n]*?\S)_(?=$|[\s.,;:!?)<])/g, '$1<em>$2</em>')
-      .replace(/(^|[\s(>])-(?=\S)([^-\n]*?\S)-(?=$|[\s.,;:!?)<])/g, '$1<del>$2</del>');
+      .replace(/(^|[\s(>])-(?=\S)([^-\n]*?\S)-(?=$|[\s.,;:!?)<])/g, '$1<del>$2</del>')
+      .replace(/(^|[\s(>])\+(?=\S)([^+\n]*?\S)\+(?=$|[\s.,;:!?)<])/g, '$1<ins>$2</ins>');
     return t.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[Number(i)]}</code>`);
   };
   const flushPara = () => {
@@ -1123,7 +1141,10 @@ function issueMrsSection(mrs, ctx, pending = false) {
   const STATE = { opened: ['ok', 'Open'], merged: ['merged', 'Merged'], closed: ['bad', 'Closed'], locked: ['idle', 'Locked'] };
   const rows = mrs.map((mr) => {
     const [tone, text] = mr.draft && mr.state === 'opened' ? ['draft', 'Draft'] : STATE[mr.state] || ['idle', 'Linked'];
-    const label = `<span class="pill pill-${tone}">${escapeHtml(text)}</span><code>${escapeHtml(mr.ref || mr.url)}</code><span class="t">${escapeHtml(mr.title || '')}</span>`;
+    // GitLab's icon of the state; a merge request of unknown state (only linked from the ticket) gets the plain one.
+    const icon = MR_STATE_ICONS[mr.draft && mr.state === 'opened' ? 'draft' : mr.state === 'opened' ? 'open' : mr.state] || MR_STATE_ICONS.open;
+    const state = `<span class="mrst mrst-${tone}" role="img" title="${escapeHtml(text)}" aria-label="${escapeHtml(text)}">${icon}</span>`;
+    const label = `${state}<code>${escapeHtml(mr.ref || mr.url)}</code><span class="t">${escapeHtml(mr.title || '')}</span>`;
     const url = mr.provider === 'github' ? webLink(mr.url) : safeLink(mr.url, ctx.host);
     if (mr.listed) {
       const ext = url ? `<a class="mr-ext" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" title="Open in ${mr.provider === 'github' ? 'GitHub' : 'GitLab'}" aria-label="Open ${escapeHtml(mr.ref)} in ${mr.provider === 'github' ? 'GitHub' : 'GitLab'}">${ICONS.ext}</a>` : '';
@@ -1670,6 +1691,7 @@ export const DASHBOARD_CSS = [
   '.dactions{margin:0 0 1rem}.dstate{display:inline-flex;flex-wrap:wrap;gap:.4rem;align-items:center}.appr-line [data-approve],.appr-line [data-merge],.appr-line .aacts{margin-left:auto}.aacts{display:inline-flex;gap:.4rem}@media (max-width:40rem){.al .aacts .bl{display:none}.al .aacts .btn{gap:0;padding-inline:.45rem}}.pref{display:inline-flex;align-items:center;gap:0;background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;cursor:pointer;text-align:left}.pref:hover>b,.pref:hover{text-decoration:underline;text-underline-offset:2px}.pref:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:4px}.pcard{display:flex;gap:.8rem;align-items:center;margin:.75rem 0 1rem}.pcard .av{width:48px;height:48px;flex:none;font-size:1rem}.pcard b{display:block;font-size:1.05rem}.pcard span{color:var(--muted);font-size:.85rem}.preach{display:flex;flex-wrap:wrap;gap:.4rem}.leave{padding:.75rem 1rem}.dmrs{list-style:none;margin:0 0 1rem;padding:0;display:flex;flex-direction:column;gap:.3rem}.dmr{display:flex;align-items:center;gap:.5rem;width:100%;min-width:0;font:inherit;font-size:.85rem;color:inherit;text-decoration:none;text-align:left;background:var(--subtle);border:1px solid var(--line);border-radius:6px;padding:.35rem .55rem;cursor:pointer}.dmr:hover{border-color:var(--line-strong)}.dmr code{font-size:.78rem;color:var(--muted);white-space:nowrap}.dmr .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dmr .di{flex:none;color:var(--muted)}.tl{padding:.75rem 1rem;overflow-x:auto}.tl-grid{--first:minmax(10rem,14rem);display:grid;grid-template-columns:var(--first) var(--day-cols);gap:5px 2px;min-width:max-content}.tl-row{display:contents}.tl-n{display:flex;align-items:center;font-size:.84rem;white-space:nowrap;overflow:hidden;padding-right:.5rem;position:sticky;left:0;z-index:1;background:var(--panel);box-shadow:-1rem 0 0 var(--panel),3px 0 0 var(--panel)}@media (max-width:40rem){.tl-grid{--first:2rem}.tl-n{padding-right:.25rem}.tl-n .pref{font-size:0}.tl-n .av{margin-right:0}}.tl-n .av{width:20px;height:20px;margin-right:.4rem}.tl-here .tl-n{color:var(--muted)}.tl-d{font-size:.7rem;color:var(--muted);text-align:center;font-variant-numeric:tabular-nums;align-self:end;line-height:1.2}.tl-d small{display:block;font-size:.62rem;text-transform:uppercase}.tl-d.today{color:var(--text);font-weight:700}.tl-c{height:1.75rem;border-radius:3px;background:var(--subtle)}.cals{display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));gap:1rem}.cal b{display:block;font-size:.82rem;margin:0 0 .35rem}.cal-g{display:grid;grid-template-columns:repeat(5,1fr);gap:2px;text-align:center;font-size:.75rem;font-variant-numeric:tabular-nums}.cal-g i{font-style:normal;color:var(--muted);font-size:.68rem;padding:.1rem 0}.cal-g span{padding:.22rem 0;border-radius:4px}.cal-g .today{outline:1.5px solid var(--focus);outline-offset:-1.5px}.cal-g .ab{color:#fff;font-weight:600;cursor:default}.ab-leave{background:var(--run)}.ab-sick{background:var(--closed)}.ab-home{background:var(--ok)}.cal-legend{display:flex;gap:1rem;margin:.6rem 0 0;font-size:.76rem;color:var(--muted)}.cal-legend span{display:inline-flex;align-items:center;gap:.35rem}.cal-legend i{width:9px;height:9px;border-radius:2px;display:inline-block}.myshift{display:flex;width:fit-content;max-width:calc(100% - 2rem);gap:.55rem;align-items:flex-start;margin:.75rem 1rem .25rem;padding:.55rem .7rem;border-radius:8px;background:var(--subtle);font-size:.86rem;line-height:1.5}.myshift .di{flex:none;margin-top:.15rem;color:var(--muted)}.myshift.now{background:var(--run-bg);color:var(--run)}.mpills{display:inline-flex;gap:.3rem;align-self:center}.mlist .none{display:none;padding:.75rem 1rem;color:var(--muted);font-size:.86rem}.dash[data-mtf=today] .mlist [data-md]:not([data-md=today]),.dash[data-mtf=tomorrow] .mlist [data-md]:not([data-md=tomorrow]){display:none}.dash[data-mtf=today] .mlist:not(:has(.mt[data-md=today])) .only-today,.dash[data-mtf=tomorrow] .mlist:not(:has(.mt[data-md=tomorrow])) .only-tomorrow{display:block}.llist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:.35rem}.llist li{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;font-size:.86rem}.llist li small{color:var(--muted)}.llist li.now small{color:var(--text)}.llist .av{width:20px;height:20px;margin-right:.4rem}.appr-line [data-approve]+[data-merge]{margin-left:0}.rich hr{border:0;border-top:1px solid var(--line);margin:.75rem 0}.mrrow[data-mr]{cursor:pointer}.mrrow[data-mr]:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}',
   '.dclamp.clipped .dtext{max-height:28rem;overflow:hidden;-webkit-mask-image:linear-gradient(#000 calc(100% - 4.5rem),transparent);mask-image:linear-gradient(#000 calc(100% - 4.5rem),transparent)}.dclamp .dmore{display:block;margin:.4rem auto 0;font:inherit;font-size:.82rem;color:var(--link,inherit);background:none;border:0;cursor:pointer;padding:.2rem .6rem}.dclamp .dmore:hover{text-decoration:underline}',
   '.dmrrow{display:flex;align-items:center;gap:.4rem}.dmrrow .dmr{flex:1;width:auto}.dmrrow .mr-ext{margin:0 .1rem}.dmr .pill{flex:none;min-width:4.4rem;justify-content:center;text-align:center}',
+  '.mrst{flex:none;display:inline-grid;place-items:center;width:24px;height:24px;border-radius:6px}.mrst .gli{width:16px;height:16px}.mrst-ok{color:var(--ok);background:var(--ok-bg)}.mrst-merged{color:var(--merged);background:var(--merged-bg)}.mrst-bad{color:var(--closed);background:var(--closed-bg)}.mrst-draft,.mrst-idle{color:var(--draft);background:var(--draft-bg)}',
   '.settings .set-card+.set-card{margin-top:1.5rem}.set-title{margin-bottom:1.25rem}.set-card>header{padding:.9rem 1.1rem}.set-card h3{font-size:1rem;gap:.55rem}.set-note{padding:.9rem 1.1rem;line-height:1.55}.set-row{padding:.95rem 1.1rem;gap:.9rem}.set-lab{gap:.25rem}.set-lab small{line-height:1.45}.set-kinds>summary{padding:1rem 1.1rem}.set-row[data-byo]{padding:1rem 1.1rem}.set-row[data-byo] .set-lab{flex:1 1 11rem}.set-row[data-byo]>img.byo-logo{margin-right:.15rem}.set-row[data-byo] .byo-link{margin-top:.15rem}',
   '.byo-msg{min-height:0;font-size:.8rem;color:var(--muted)}.byo-msg:empty{display:none}.byo-msg.ok{color:var(--ok)}.byo-msg.bad{color:var(--closed)}',
   '.byo-link{display:inline-flex;align-items:center;gap:.25rem;font-size:.78rem;color:var(--link,var(--text));text-decoration:none}.byo-link:hover{text-decoration:underline}.byo-link .di{width:12px;height:12px}',
