@@ -55,6 +55,17 @@ export class YouTrackClient {
     return Boolean(this.baseUrl && this.token);
   }
 
+  /**
+   * The same server read with a visitor's own token (the dashboard's personal key), for one request: the
+   * project list stays the bot's, and a refused token never raises the service-wide auth alert.
+   */
+  as(token) {
+    if (!token) return this;
+    const own = Object.create(this);
+    Object.assign(own, { token: String(token), currentUser: null, onAuthError: null, onSuccess: null });
+    return own;
+  }
+
   /** Whether a ticket key belongs to a project of this server, as of the last project list read. */
   ownsKey(key) {
     const match = String(key || '').trim().match(KEY_RE);

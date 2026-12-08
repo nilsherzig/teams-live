@@ -1887,10 +1887,10 @@ export class ApproveServer {
    * A source the dashboard never waits for (HR WORKS answers in tens of seconds, or not at all): its last settled
    * answer right away, `{pending: true}` before the first one. A refresh runs in the background.
    */
-  /** The personal keys a request brings (`{jira, opsgenie}`, only well-formed ones). Never stored or logged. */
+  /** The personal keys a request brings (`{jira, youtrack, opsgenie_*}`, only well-formed ones). Never stored or logged. */
   byoKeysOf(req) {
     const out = {};
-    for (const [service, header] of [['jira', 'x-tl-jira-key'], ['opsgenie_oncall', 'x-tl-opsgenie-oncall-key'], ['opsgenie_support', 'x-tl-opsgenie-support-key']]) {
+    for (const [service, header] of [['jira', 'x-tl-jira-key'], ['youtrack', 'x-tl-youtrack-key'], ['opsgenie_oncall', 'x-tl-opsgenie-oncall-key'], ['opsgenie_support', 'x-tl-opsgenie-support-key']]) {
       const v = req.headers?.[header];
       if (typeof v === 'string' && /^[\x21-\x7e]{8,512}$/.test(v)) out[service] = v;
     }
@@ -1915,7 +1915,7 @@ export class ApproveServer {
 
   /** The cache name of a visitor's dashboard data: their own, separate for every set of personal keys. */
   dataKey(session) {
-    const fp = this.byoFp(['jira', 'opsgenie']);
+    const fp = this.byoFp(['jira', 'youtrack', 'opsgenie']);
     return `${session.key || sha256Hex(session.sid)}${fp ? `:${fp}` : ''}`;
   }
 
@@ -2225,7 +2225,8 @@ export class ApproveServer {
    */
   detailItem(kind, id) {
     const fn = this.dashboard.sources?.[kind];
-    const fp = this.byoFp([kind === 'issue' ? 'jira' : 'opsgenie']);
+    // A ticket may be Jira's or YouTrack's: both personal keys name its cache entry.
+    const fp = this.byoFp(kind === 'issue' ? ['jira', 'youtrack'] : ['opsgenie']);
     const keys = fp ? this.byoKeys() : undefined;
     const key = `${kind}:${id}${fp ? `~${fp}` : ''}`;
     const now = this.now();
@@ -2573,7 +2574,7 @@ export class ApproveServer {
     if (!this.csrf.verify(parsed.form.get('csrf'), session.sid, 'dashboard', `who=${session.user.username}`)) return answer('failed', 'The page expired. Reload it and try again.', 403);
     const service = String(parsed.form.get('service') || '');
     const keys = this.byoKeys();
-    if (!['jira', 'opsgenie_oncall', 'opsgenie_support'].includes(service) || !keys[service]) return answer('failed', 'Enter a key first.', 400);
+    if (!['jira', 'youtrack', 'opsgenie_oncall', 'opsgenie_support'].includes(service) || !keys[service]) return answer('failed', 'Enter a key first.', 400);
     const fn = this.dashboard.sources?.testKey;
     if (typeof fn !== 'function') return answer('failed', 'Testing keys is not available.', 409);
     const r = await fn(service, keys).catch(() => ({ ok: false, text: 'The test could not be done.' }));

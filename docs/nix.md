@@ -692,6 +692,15 @@ subscriptions are kept in `dashboard-push.json` in the state directory, encrypte
 subscription ends with its session (sign-out, expiry, a refused renewal). Without push the open dashboard shows
 the notifications itself.
 
+**Your own keys.** The settings also take a visitor's own Jira personal access token, YouTrack permanent token
+(`perm:…`; the row is shown only with `youtrack.url` set, and links to YouTrack's token page) and OpsGenie API
+keys (one per team). A key stays in that browser (local storage) and is sent with each dashboard request in its
+own header (`X-TL-Jira-Key`, `X-TL-YouTrack-Key`, `X-TL-Opsgenie-Oncall-Key`, `X-TL-Opsgenie-Support-Key`); the
+server uses it for that request only, never stores or logs it, and caches what it read under a fingerprint of the
+key, so two visitors never share an answer. Each tracker uses the visitor's key when given, else the shared one:
+YouTrack tickets in the details panel are read with the visitor's YouTrack token. The Test button asks the service
+(`/api/users/me` for YouTrack) whether it accepts the key.
+
 The dashboard uses the same OAuth application and callback; the proxy must forward the dashboard path and its sub-paths (`/data`, `/approve`, `/signin`, `/signout`, `/push`). With `dashboard.path = "/dashboard"` the proxy can also send `/` there, so the host itself opens the dashboard.
 
 Alternatively set `gitlab.approve.oauth.auto_setup = true`. On startup,

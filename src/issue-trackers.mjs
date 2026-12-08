@@ -39,8 +39,8 @@ export function routeIssueTrackers(jira, youtrack) {
       await youtrack.refreshProjects().catch(() => null);
       return trackerFor(key).getIssue(key);
     },
-    // A visitor's personal key is a Jira key; YouTrack stays on the bot's token.
-    as: (token) => routeIssueTrackers(jira.as(token), youtrack),
+    // A visitor's personal keys: each tracker uses its own when given, else the bot's token.
+    as: (token, youtrackToken) => routeIssueTrackers(jira.as(token), youtrack.as?.(youtrackToken) ?? youtrack),
   };
 
   return new Proxy(jira, {

@@ -1429,3 +1429,42 @@ test('ticket statuses get a colour by name, then by category', () => {
   assert.equal(issueStatusTone('Gamma', 'done'), 'ok');
   assert.equal(issueStatusTone('Gamma'), 'idle');
 });
+
+test('Settings: the YouTrack key row (logo, "Create a token" link) shows only with YouTrack configured', () => {
+  const without = settingsSection({ jira: 'https://jira.example.com/secure/pats' });
+  assert.doesNotMatch(without, /data-byo="youtrack"/, 'no YouTrack row without YouTrack');
+  const html = settingsSection({ jira: 'https://jira.example.com/secure/pats', youtrack: 'https://yt.example.com/users/me?tab=account-security' });
+  const row = /<div class="set-row" data-byo="youtrack">[\s\S]*?<\/div>/.exec(html)?.[0] || '';
+  assert.match(row, /class="byo-logo" src="data:image\/png;base64,/, 'the YouTrack logo, embedded like the others');
+  assert.match(row, /<a class="byo-link" href="https:\/\/yt\.example\.com\/users\/me\?tab=account-security" target="_blank" rel="noopener noreferrer">Create a token/);
+  assert.match(row, /<b>YouTrack<\/b>/);
+  assert.match(html, /reads Jira, YouTrack and OpsGenie with a shared account/);
+  assert.match(dashboardScript('/approve/dashboard'), /youtrack:'X-TL-YouTrack-Key'/, 'the browser sends the key in its own header');
+});
+
+test('a visitor\'s own YouTrack key reaches the ticket panel and the Test button, and has its own cache', async () => {
+  const reads = [];
+  const sources = {
+    sprint: async () => ({ total: 1, todo: [{ key: 'NEW-7', summary: 'S', assignee: 'Alice Example', status: 'Open' }], inProgress: [], inReview: [] }),
+    issue: async (key, keys) => { reads.push(keys ? { ...keys } : null); return { key, summary: keys?.youtrack ? 'As me' : 'As the bot', status: 'Open', url: 'https://yt.example.com/issue/' + key }; },
+    testKey: async (service, keys) => ({ ok: service === 'youtrack' && keys.youtrack === 'perm:good-token', text: 'YouTrack accepts the token.' }),
+  };
+  await withDashboard({ sources }, async ({ base }) => {
+    const { cookie } = await signIn(base);
+    const get = async (headers = {}) => (await fetch(`${base}/approve/dashboard/issue?key=NEW-7`, { headers: { Cookie: cookie, ...headers } })).json();
+    assert.match((await get()).title, /As the bot/);
+    assert.match((await get({ 'X-TL-YouTrack-Key': 'perm:good-token' })).title, /As me/, 'read with the visitor\'s key, not the bot\'s cached copy');
+    assert.match((await get()).title, /As the bot/, 'the shared copy is not replaced by the personal one');
+    assert.match((await get({ 'X-TL-YouTrack-Key': 'perm:other-token' })).title, /As me/);
+    assert.deepEqual(reads, [null, { youtrack: 'perm:good-token' }, { youtrack: 'perm:other-token' }], 'two keys never share a cached answer');
+    await get({ 'X-TL-YouTrack-Key': 'bad key with spaces' });
+    assert.equal(reads.length, 3, 'a malformed key is ignored (the shared copy answers)');
+
+    const html = await (await fetch(`${base}/approve/dashboard`, { headers: { Cookie: cookie } })).text();
+    const csrf = /id="dash-csrf" value="([^"]+)"/.exec(html)[1];
+    const post = (key) => fetch(`${base}/approve/dashboard/test-key`, { method: 'POST', headers: { ...FORM, Accept: 'application/json', Cookie: cookie, Origin: ORIGIN, ...(key ? { 'X-TL-YouTrack-Key': key } : {}) }, body: new URLSearchParams({ csrf, service: 'youtrack' }).toString() });
+    assert.deepEqual(await (await post('perm:good-token')).json(), { status: 'ok', text: 'YouTrack accepts the token.' });
+    assert.equal((await (await post('perm:other-token')).json()).status, 'failed');
+    assert.equal((await post('')).status, 400, 'no key, no test');
+  });
+});

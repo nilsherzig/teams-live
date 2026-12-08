@@ -38,6 +38,8 @@ function dashboardSources({ jira: sharedJira, opsgenie: sharedOpsgenie, hrworks,
   const jira = sharedJira;
   const opsgenie = sharedOpsgenie;
   const jiraFor = (keys) => sharedJira.as(keys?.jira);
+  // YouTrack tickets (the details panel) are read with the visitor's own YouTrack token when they brought one.
+  const youtrackFor = (keys) => sharedJira.youtrack?.as?.(keys?.youtrack) ?? sharedJira.youtrack;
   const opsgenieFor = (keys) => sharedOpsgenie.as({ onCall: keys?.opsgenie_oncall, support: keys?.opsgenie_support });
   return {
     // GitHub pull requests, listed with the merge requests (read with the bot's token).
@@ -48,7 +50,7 @@ function dashboardSources({ jira: sharedJira, opsgenie: sharedOpsgenie, hrworks,
     // A ticket for the preview drawer, with what the sprint list leaves out (description, reporter, labels, dates).
     issue: jira.isConfigured()
       ? async (key, keys) => {
-          if (jira.trackerFor?.(key) === jira.youtrack) return jira.youtrack.getIssueDetails(key);
+          if (jira.trackerFor?.(key) === jira.youtrack) return youtrackFor(keys).getIssueDetails(key);
           const fields = 'summary,status,assignee,reporter,priority,issuetype,description,labels,created,updated';
           const res = await jiraFor(keys).request(`rest/api/2/issue/${encodeURIComponent(key)}?fields=${fields}`, { resource: true });
           const f = res.fields || {};
@@ -92,6 +94,11 @@ function dashboardSources({ jira: sharedJira, opsgenie: sharedOpsgenie, hrworks,
       jira.isConfigured() || opsgenie.isConfigured()
         ? async (service, keys) => {
             try {
+              if (service === 'youtrack') {
+                if (!jira.youtrack?.isConfigured?.()) return { ok: false, text: 'YouTrack is not set up on this server.' };
+                const me = await youtrackFor(keys).request('api/users/me?fields=login,fullName');
+                return { ok: true, text: `YouTrack accepts the token${me?.fullName || me?.login ? `: signed in as ${me.fullName || me.login}` : ''}.` };
+              }
               if (service === 'jira') {
                 if (!jira.isConfigured()) return { ok: false, text: 'Jira is not set up on this server.' };
                 const me = await jiraFor(keys).request('rest/api/2/myself');
@@ -102,7 +109,8 @@ function dashboardSources({ jira: sharedJira, opsgenie: sharedOpsgenie, hrworks,
               return r.ok ? { ok: true, text: 'OpsGenie accepts the key.' } : { ok: false, text: r.status === 401 || r.status === 403 ? `OpsGenie refused the key (HTTP ${r.status}).` : `OpsGenie answered HTTP ${r.status}.` };
             } catch (err) {
               const status = err.status;
-              return { ok: false, text: status === 401 || status === 403 ? `${service === 'jira' ? 'Jira' : 'OpsGenie'} refused the key (HTTP ${status}).` : `Could not reach ${service === 'jira' ? 'Jira' : 'OpsGenie'} to test the key.` };
+              const name = service === 'jira' ? 'Jira' : service === 'youtrack' ? 'YouTrack' : 'OpsGenie';
+              return { ok: false, text: status === 401 || status === 403 ? `${name} refused the key (HTTP ${status}).` : `Could not reach ${name} to test the key.` };
             }
           }
         : null,
@@ -526,6 +534,8 @@ async function main() {
               // Where a visitor creates a personal key (Settings). Jira's page is on the configured server.
               keyLinks: {
                 jira: jira.baseUrl ? `${jira.baseUrl}/secure/ViewProfile.jspa?selectedTab=com.atlassian.pats.pats-plugin:jira-user-personal-access-tokens` : '',
+                // Only with a configured YouTrack: the settings show its row only when this link is set.
+                youtrack: youtrack.isConfigured() ? `${youtrack.baseUrl}/users/me?tab=account-security` : '',
                 opsgenie_oncall: config.opsgenie.on_call_key_url || 'https://support.atlassian.com/opsgenie/docs/api-key-management/',
                 opsgenie_support: config.opsgenie.support_key_url || 'https://support.atlassian.com/opsgenie/docs/api-key-management/',
               },

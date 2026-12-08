@@ -116,3 +116,30 @@ test('a YouTrack ticket card says YouTrack in its header, a Jira one Jira', () =
   assert.doesNotMatch(yt, /Jira/);
   assert.match(JSON.stringify(buildJiraIssueCard(issue)), /Jira/);
 });
+
+test('a visitor\'s own YouTrack token: as() reads with it, keeps the project list, never raises the auth alert', async () => {
+  const alerts = [];
+  const youtrack = new YouTrackClient({ url: YT, token: 'bot-token', onAuthError: (e) => alerts.push(e) });
+  youtrack.projects = { at: Date.now(), keys: new Set(['NEW']) };
+  assert.equal(youtrack.as(''), youtrack, 'no token: the shared client');
+  const mine = youtrack.as('perm:mine');
+  assert.ok(mine.ownsKey('NEW-7'), 'the bot\'s project list still decides the tracker');
+  const auth = [];
+  globalThis.fetch = async (url, options) => {
+    auth.push(options.headers.Authorization);
+    return String(url).includes('NEW-8')
+      ? { ok: false, status: 401, text: async () => 'no' }
+      : { ok: true, status: 200, json: async () => ISSUE };
+  };
+  await mine.getIssueDetails('NEW-7');
+  await assert.rejects(mine.getIssueDetails('NEW-8'));
+  assert.deepEqual(auth, ['Bearer perm:mine', 'Bearer perm:mine']);
+  assert.equal(alerts.length, 0, 'a refused personal token is not the service\'s auth problem');
+  assert.equal(youtrack.token, 'bot-token');
+
+  const jira = new JiraClient({ url: JIRA, token: 'jira' });
+  const routed = routeIssueTrackers(jira, youtrack).as('jira-mine', 'perm:mine');
+  assert.equal(routed.youtrack.token, 'perm:mine');
+  assert.equal(routed.token, 'jira-mine');
+  assert.equal(routeIssueTrackers(jira, youtrack).as('jira-mine').youtrack, youtrack, 'each tracker falls back to the shared token on its own');
+});
