@@ -1,5 +1,5 @@
-// The comment left on a merge request when somebody approves (or revokes) from Microsoft Teams.
-// The approval itself is made by the bot's GitLab account, so GitLab alone would not say who asked.
+// The comment left on a merge request when somebody approves (or revokes), merges, rebases, closes or reopens it
+// from Microsoft Teams. The action itself is made by the bot's GitLab account, so GitLab alone would not say who asked.
 // Pure functions: data in, markdown out.
 
 import { isIP } from 'node:net';
@@ -17,7 +17,7 @@ const clean = (value) => String(value ?? '').replace(/[@\r\n`*_[\]<>]/g, '').tri
 
 /**
  * @param {object} p
- * @param {'approved'|'revoked'|'merged'|'rebased'|'reopened'} [p.action]
+ * @param {'approved'|'revoked'|'merged'|'auto-merge'|'rebased'|'reopened'|'closed'} [p.action]
  * @param {string} [p.button] the button's name for the trigger line ("Approve" by default; "Merge", "Rebase", "Reopen")
  * @param {{name?: string, gitlabUser?: string, mri?: string}} [p.requester] who asked, as far as known
  * @param {string} [p.requesterNote] replaces the requester when no person is known ("the card's Approve link ...")
@@ -33,6 +33,8 @@ const WORDING = {
   merged: { title: 'Merged via Microsoft Teams', footer: 'The merge was submitted' },
   rebased: { title: 'Rebase requested via Microsoft Teams', footer: 'The rebase was requested' },
   reopened: { title: 'Reopened via Microsoft Teams', footer: 'The merge request was reopened' },
+  closed: { title: 'Closed via Microsoft Teams', footer: 'The merge request was closed' },
+  'auto-merge': { title: 'Auto-merge set via Microsoft Teams', footer: 'Auto-merge was set' },
 };
 
 export function buildApprovalNote({ action = 'approved', button = 'Approve', requester = {}, requesterNote = '', trigger, message = {}, ip = '', place = '' }) {

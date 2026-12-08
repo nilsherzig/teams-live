@@ -30,11 +30,11 @@ Real-time Microsoft Teams bot and watcher daemon integrated with GitLab, Jira, C
     - `/unapprove [link]` (aliases `/revoke`, `/disapprove`): Withdraws the bot's approval of the target MR and comments who asked for it (approvals of other people stay).
     - `/approve [link|all]`: Approves target GitLab MR (or `/approve all` for all eligible human MRs with green/no pipeline in the group).
     - `/ci` (or `/pipeline`) `[link]`: Detailed CI pipeline status, stages, and failed jobs.
-    - `/close [link]`: Closes the target MR.
-    - `/merge [link]` (or `/accept`): Merges the target MR (or sets auto-merge if CI is currently running).
+    - `/close [link]`: Closes the target MR and comments who asked for it.
+    - `/merge [link]` (or `/accept`): Merges the target MR (or sets auto-merge if CI is currently running) and comments who asked for it.
     - `/mrs [all|bots|me|mine|<user>]`: Lists open merge requests, and the pull requests of the [configured GitHub organizations and repositories](docs/nix.md#github-pull-requests) (default: only the human ones; `all` adds the bot ones, `bots` shows only those; or filter by user).
-    - `/rebase [link]`: Triggers conflict-free GitLab MR rebase.
-    - `/reopen [link]`: Reopens a closed target MR.
+    - `/rebase [link]`: Triggers conflict-free GitLab MR rebase and comments who asked for it.
+    - `/reopen [link]`: Reopens a closed target MR and comments who asked for it.
     - `/retry [link]`: Retries failed jobs on the latest GitLab pipeline for the target MR.
     - `/status [link]`: Checks CI, approvals, and rebase state for the target MR.
   - **Jira & Planning**:

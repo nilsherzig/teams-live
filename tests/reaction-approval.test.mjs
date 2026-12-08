@@ -545,3 +545,53 @@ test('the config loader defaults reaction_approvers to anyone and accepts only s
   assert.equal(load({ reaction_approvers: 'everybody' }), 'anyone');
 }
 );
+
+test('/rebase with the configured account comments on the merge request who asked, from which Teams message', async () => {
+  const notes = [];
+  const rebased = [];
+  const { watcher } = createWatcher({
+    mrStates: { 'group/service-b!55': { status: 'pending', approved: false, needsRebase: true, title: 'Behind MR' } },
+  });
+  watcher.gitlab.rebaseMr = async (project, iid, actor) => rebased.push({ project, iid, actor });
+  watcher.gitlab.addMrNote = async (project, iid, body) => notes.push({ project, iid, body });
+  watcher.setCommandReaction = async () => {};
+  watcher.checkAllWatched = async () => {};
+  await withStubbedTransport(() =>
+    watcher.executeRebaseCommand(
+      {
+        conversationId: '19:team@thread.v2',
+        messageId: '1770000007000',
+        from: 'Alice Example',
+        fromMri: TEST_SELF_MRI,
+        rawHtml: '<p>https://gitlab.example.com/group/service-b/-/merge_requests/55</p>',
+      },
+      []
+    )
+  );
+  assert.equal(rebased.length, 1);
+  assert.equal(notes.length, 1);
+  assert.equal(String(notes[0].iid), '55');
+  assert.match(notes[0].body, /\*\*Rebase requested via Microsoft Teams\*\*/);
+  assert.match(notes[0].body, /Command `\/rebase` in \[this Teams message\]/);
+  assert.match(notes[0].body, /Alice Example/);
+});
+
+test('a chat command run with a person\'s own mapped GitLab credential leaves no comment (GitLab names them)', async () => {
+  const notes = [];
+  const { watcher } = createWatcher();
+  watcher.gitlab.addMrNote = async (project, iid, body) => notes.push({ project, iid, body });
+  const event = { conversationId: '19:team@thread.v2', messageId: '1', from: 'Alice Example', fromMri: TEST_SELF_MRI };
+  await watcher.noteTeamsCommand('group/app', 7, { tokenIndex: 1 }, event, '/merge', 'merged');
+  assert.equal(notes.length, 0);
+  for (const [command, action, title] of [
+    ['/merge', 'merged', 'Merged via Microsoft Teams'],
+    ['/merge', 'auto-merge', 'Auto-merge set via Microsoft Teams'],
+    ['/close', 'closed', 'Closed via Microsoft Teams'],
+    ['/reopen', 'reopened', 'Reopened via Microsoft Teams'],
+  ]) {
+    await watcher.noteTeamsCommand('group/app', 7, { tokenIndex: 0 }, event, command, action);
+    assert.match(notes.at(-1).body, new RegExp(`\\*\\*${title}\\*\\*`));
+    assert.match(notes.at(-1).body, new RegExp(`Command \`${command}\``));
+  }
+  assert.equal(notes.length, 4);
+});

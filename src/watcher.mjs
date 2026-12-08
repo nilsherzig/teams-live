@@ -4659,12 +4659,34 @@ export class MergeRequestWatcher {
     if (action === 'revoked') this.teamsApprovals.delete(key);
     else if (name) this.teamsApprovals.set(key, { name: String(name), mri: String(mri || ''), at: Date.now() });
     this.saveState();
+    await this.noteTeamsAction(project, iid, { name, mri, via, conversationId, messageId, action });
+  }
+
+  /**
+   * The comment of a chat command that acted with the configured (bot) account (`actor.tokenIndex` 0): who asked,
+   * with which command and message. A command run with a person's own mapped credential needs none, GitLab names
+   * them. Best effort: never fails the command.
+   */
+  async noteTeamsCommand(project, iid, actor, event, command, action) {
+    if (actor?.tokenIndex !== 0) return;
+    await this.noteTeamsAction(project, iid, {
+      name: event.from,
+      mri: event.fromMri || event.sender?.mri,
+      via: command,
+      conversationId: event.conversationId,
+      messageId: event.messageId,
+      action,
+    });
+  }
+
+  /** Leaves the "via Microsoft Teams" comment (approval-note.mjs) on the merge request. */
+  async noteTeamsAction(project, iid, { name, mri, via, conversationId, messageId, action }) {
     if (!this.gitlab?.addMrNote) return;
     try {
       const requester = await this.approvalRequester({ name, mri });
       await this.gitlab.addMrNote(project, iid, buildApprovalNote({ action, requester, trigger: via, message: { conversationId, messageId } }));
     } catch (err) {
-      log.warn(`Could not comment the approver on ${project}!${iid}: ${err.message}`);
+      log.warn(`Could not comment who asked (${action}) on ${project}!${iid}: ${err.message}`);
     }
   }
 
@@ -5067,12 +5089,14 @@ export class MergeRequestWatcher {
 
       // Action: Merge MR via GitLab API
       log(`Merging ${mr.project}!${mr.iid} via GitLab API...`);
+      const mergeActor = await this.gitlabActor(event.fromMri || event.sender?.mri);
       const mergeResult = await this.gitlab.mergeMr(mr.project, mr.iid, {
         shouldRemoveSourceBranch: true,
         mergeWhenPipelineSucceeds: true,
-        ...(await this.gitlabActor(event.fromMri || event.sender?.mri)),
+        ...mergeActor,
       });
       log(`Merged ${mr.project}!${mr.iid} result: state=${mergeResult?.state}, autoMerge=${mergeResult?.merge_when_pipeline_succeeds}`);
+      await this.noteTeamsCommand(mr.project, mr.iid, mergeActor, event, '/merge', mergeResult?.state !== 'merged' && mergeResult?.merge_when_pipeline_succeeds ? 'auto-merge' : 'merged');
 
       if (mergeResult?.state === 'merged') {
         const targetBranch = mrState?.target_branch ? ` into \`${mrState.target_branch}\`` : '';
@@ -5159,7 +5183,9 @@ export class MergeRequestWatcher {
       }
 
       log(`Closing ${mr.project}!${mr.iid} via GitLab API...`);
-      await this.gitlab.closeMr(mr.project, mr.iid, await this.gitlabActor(event.fromMri || event.sender?.mri));
+      const actor = await this.gitlabActor(event.fromMri || event.sender?.mri);
+      await this.gitlab.closeMr(mr.project, mr.iid, actor);
+      await this.noteTeamsCommand(mr.project, mr.iid, actor, event, '/close', 'closed');
       log(`Closed ${mr.project}!${mr.iid} successfully`);
 
       await sendReply(
@@ -5228,7 +5254,9 @@ export class MergeRequestWatcher {
       }
 
       log(`Reopening ${mr.project}!${mr.iid} via GitLab API...`);
-      await this.gitlab.reopenMr(mr.project, mr.iid, await this.gitlabActor(event.fromMri || event.sender?.mri));
+      const actor = await this.gitlabActor(event.fromMri || event.sender?.mri);
+      await this.gitlab.reopenMr(mr.project, mr.iid, actor);
+      await this.noteTeamsCommand(mr.project, mr.iid, actor, event, '/reopen', 'reopened');
       log(`Reopened ${mr.project}!${mr.iid} successfully`);
 
       if (allMrs.sourceMessageId) {
@@ -5311,7 +5339,9 @@ export class MergeRequestWatcher {
         }
 
         log(`Triggering GitLab rebase for ${mr.project}!${mr.iid}...`);
-        await this.gitlab.rebaseMr(mr.project, mr.iid, await this.gitlabActor(event.fromMri || event.sender?.mri));
+        const actor = await this.gitlabActor(event.fromMri || event.sender?.mri);
+        await this.gitlab.rebaseMr(mr.project, mr.iid, actor);
+        await this.noteTeamsCommand(mr.project, mr.iid, actor, event, '/rebase', 'rebased');
         log(`Rebase triggered for ${mr.project}!${mr.iid}`);
 
         await sendReply(

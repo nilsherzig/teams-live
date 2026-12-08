@@ -608,7 +608,11 @@ The buttons of an open merge request card are, in this order, **🔁 Rebase**, *
   are embedded; the page's CSP allows `img-src data:` and nothing else.
 - The actions leave no comment on the merge request: GitLab records the
   approval, rebase, merge and reopen directly under the signed-in user's own
-  account.
+  account. The chat commands (`/approve`, `/unapprove`, `/merge`, `/close`,
+  `/reopen`, `/rebase`) and the 👍 reaction act with the configured account
+  instead, so they do leave a "… via Microsoft Teams" comment naming who asked
+  and linking the Teams message (not when the person has their own credential
+  in `gitlab.user_token_mappings`: GitLab names them then).
 
 #### Sign in with GitLab
 
