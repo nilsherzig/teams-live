@@ -843,9 +843,10 @@ export function opsGeniePriorityBadge(priority) {
   return { text: `${spec.dot} ${label}`, style: spec.style, color: spec.color };
 }
 
-/** OpsGenie status badge: CLOSED (wins), ACK'D or OPEN. */
+/** OpsGenie status badge: CLOSED (green, wins), SNOOZED (blue), ACK'D (amber) or OPEN (red). */
 export function opsGenieStatusBadge(alert) {
-  if (str(alert.status).toLowerCase() === 'closed') return { text: 'CLOSED', style: 'emphasis', color: undefined };
+  if (str(alert.status).toLowerCase() === 'closed') return { text: 'CLOSED', style: 'good', color: 'Good' };
+  if (alert.snoozed) return { text: 'SNOOZED', style: 'accent', color: 'Accent' };
   if (alert.acknowledged) return { text: "ACK'D", style: 'warning', color: 'Warning' };
   return { text: 'OPEN', style: 'attention', color: 'Attention' };
 }
@@ -907,30 +908,40 @@ export function buildOpsGenieNoticeCard(alert, { actions = [], timeZone = 'Europ
   const status = str(alert.status).toLowerCase() || 'open';
   const closed = status === 'closed';
   const priority = (str(alert.priority) || 'P3').toUpperCase();
-  const style = closed ? 'good' : priority === 'P1' || priority === 'P2' ? 'attention' : priority === 'P3' ? 'warning' : 'emphasis';
   const report = alert.report || {};
   const who = (s) => str(s).replace(/@.*$/, '').split('.').map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(' ');
   const owner = str(alert.owner);
-  const state = closed
-    ? `Closed${report.closedBy ? ` by ${who(report.closedBy)}` : ''}`
-    : alert.acknowledged
-      ? `Acknowledged${report.acknowledgedBy ? ` by ${who(report.acknowledgedBy)}` : ''}`
-      : 'Waiting for someone to acknowledge it';
+  // The state as a coloured line under the title: red open, amber acknowledged, blue snoozed, green closed.
+  const [stateText, stateColor] = closed
+    ? [`🟢 Closed${report.closedBy ? ` by ${who(report.closedBy)}` : ''}`, 'Good']
+    : alert.snoozed
+      ? ['🔵 Snoozed', 'Accent']
+      : alert.acknowledged
+        ? [`🟡 Acknowledged${report.acknowledgedBy ? ` by ${who(report.acknowledgedBy)}` : ''}`, 'Warning']
+        : ['🔴 Open, not acknowledged yet', 'Attention'];
   const tags = (alert.tags || []).slice(0, 8).map(str).filter(Boolean);
   const description = str(alert.description).replace(/\s+\n/g, '\n');
-  const extraItems = description
-    ? [textBlock(description.length > 600 ? `${description.slice(0, 600)}…` : description, { size: 'Small', isSubtle: true, spacing: 'Medium', maxLines: 6 })]
-    : [];
-  return assembleCard({
+  // The buttons sit in the card, under the state they change: Acknowledge green, Close red, links neutral.
+  const buttons = actions
+    .map((a) => ({ title: str(a?.title), url: safeHttpUrl(a?.url), style: a?.style }))
+    .filter((a) => a.title && a.url)
+    .map((a) => ({ type: 'Action.OpenUrl', title: a.title, url: a.url, ...(a.style ? { style: a.style } : {}) }));
+  const extraItems = [
+    description
+      ? textBlock(description.length > 600 ? `${description.slice(0, 600)}…` : description, { size: 'Small', isSubtle: true, spacing: 'Medium', maxLines: 6 })
+      : null,
+    buttons.length ? { type: 'ActionSet', spacing: 'Medium', actions: buttons } : null,
+  ].filter(Boolean);
+  const card = assembleCard({
     service: 'opsgenie',
     kind: alert.queue ? `Alert · ${alert.queue}` : 'Alert',
-    style,
+    // Neutral, so the coloured badges and state line stand out (a red container would swallow them).
+    style: 'emphasis',
     title: `${OPSGENIE_PRIORITY_ICONS[priority] || '⚠️'} ${alert.message || 'Alert'}`,
     titleUrl: alert.url,
     ref: alert.tinyId ? { text: `#${alert.tinyId}`, url: alert.url } : null,
     badges: [opsGeniePriorityBadge(priority), opsGenieStatusBadge(alert), alert.count > 1 ? { text: `${alert.count}×`, style: 'emphasis' } : null],
     facts: [
-      ['State', state],
       owner ? personFact('Owner', who(owner), [who(owner)], avatars, '', null, false, [], profiles) : null,
       ['Source', str(alert.source)],
       ['Entity', str(alert.entity)],
@@ -938,9 +949,13 @@ export function buildOpsGenieNoticeCard(alert, { actions = [], timeZone = 'Europ
       ['Tags', tags.join(', ')],
     ].filter(Boolean),
     extraItems,
-    actions,
     fallbackText: alert.fallbackText,
   });
+  // The state line goes right under the badges.
+  const items = card.body[0].items;
+  const at = items.findIndex((i) => i.type === 'ColumnSet' && i.columns?.some((c) => c.style && c.items?.[0]?.text === opsGenieStatusBadge(alert).text));
+  items.splice(at < 0 ? 2 : at + 1, 0, textBlock(stateText, { color: stateColor, weight: 'Bolder', size: 'Small', spacing: 'Small' }));
+  return card;
 }
 
 /**

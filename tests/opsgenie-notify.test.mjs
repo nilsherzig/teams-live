@@ -144,12 +144,15 @@ test('cards: the alert notice and the handover card', () => {
     { ...alert('a1'), queue: 'On-Call', url: 'https://og.example.test/alert/detail/a1/details', tags: ['k8s'], createdAt: '2026-12-08T08:00:00Z' },
     { actions: [{ title: '✅ Acknowledge', url: 'https://dash.example.test/d#alerts?alert=a1&act=acknowledge' }] }
   );
-  assert.equal(card.body[0].style, 'attention');
-  assert.equal(card.actions.length, 1);
+  assert.equal(card.body[0].style, 'emphasis');
+  const json1 = JSON.stringify(card);
+  assert.match(json1, /"type":"ActionSet"/);
+  assert.match(json1, /🔴 Open, not acknowledged yet/);
+  assert.equal(card.actions, undefined);
   assert.match(JSON.stringify(card), /OpsGenie · Alert · On-Call/);
   const closed = buildOpsGenieNoticeCard({ ...alert('a1'), status: 'closed', report: { closedBy: 'jane.doe@example.test' } });
-  assert.equal(closed.body[0].style, 'good');
-  assert.match(JSON.stringify(closed), /Closed by Jane Doe/);
+  assert.match(JSON.stringify(closed), /🟢 Closed by Jane Doe/);
+  assert.match(JSON.stringify(closed), /"text":"CLOSED"[^}]*"color":"Good"/);
 
   const h = buildOnCallHandoverCard(
     { schedule: { label: 'CKS On-Call' }, now: [{ name: 'John Roe' }], before: [{ name: 'Jane Doe' }], until: '2026-12-15T07:00:00Z', next: { name: 'Jane Doe', start: '2026-12-15T07:00:00Z' } },

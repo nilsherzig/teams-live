@@ -247,9 +247,10 @@ opsgenie.notify = {
 ```
 
 - **Alerts.** Every new open alert of the queues gets a card: priority and state badges, owner, source,
-  entity, tags and the start of the description, coloured by priority. The card is edited in place when the
-  alert is acknowledged, changes owner or closes (then it turns green and says who closed it). **Acknowledge**
-  and **Close** open the alert on the [dashboard](#dashboard), which asks for confirmation and acts as the
+  entity, tags and the start of the description. The state is coloured (badge and a line under the title): red
+  open, amber acknowledged, blue snoozed, green closed; the priority badge goes from red (P1) to subdued (P5). The card is edited in place when the
+  alert is acknowledged, changes owner or closes (then it says who closed it). **Acknowledge** (green)
+  and **Close** (red), in the card under its state, open the alert on the [dashboard](#dashboard), which asks for confirmation and acts as the
   signed-in visitor (with their own OpsGenie key when they set one); without the dashboard only the OpsGenie
   link is shown. An alert that drops out of the open lists counts as closed only when every queue could be read.
 - **On-call.** When the people on duty of a schedule change (any rotation; overrides included), a card names

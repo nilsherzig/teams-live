@@ -295,8 +295,8 @@ test('opsgenie status badge: OPEN, ACK\'D and CLOSED (closed wins), non-interact
   });
   assert.deepEqual(badges(buildOpsGenieAlertCard({ ...alert, status: 'closed' }))[1], {
     text: 'CLOSED',
-    style: 'emphasis',
-    color: undefined,
+    style: 'good',
+    color: 'Good',
   });
   // Closed takes precedence over acknowledged.
   assert.equal(badges(buildOpsGenieAlertCard({ ...alert, status: 'closed', acknowledged: true }))[1].text, 'CLOSED');

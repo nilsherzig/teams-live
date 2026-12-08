@@ -3702,8 +3702,8 @@ export class MergeRequestWatcher {
       if (owner) await this.prefetchAvatars(data).catch(() => {});
       const open = String(alert.status || 'open') !== 'closed';
       const actions = [
-        open && !alert.acknowledged && alertLink(alert, 'acknowledge') ? { title: '✅ Acknowledge', url: alertLink(alert, 'acknowledge') } : null,
-        open && alertLink(alert, 'close') ? { title: '✖️ Close', url: alertLink(alert, 'close') } : null,
+        open && !alert.acknowledged && alertLink(alert, 'acknowledge') ? { title: '✅ Acknowledge', url: alertLink(alert, 'acknowledge'), style: 'positive' } : null,
+        open && alertLink(alert, 'close') ? { title: '✖️ Close', url: alertLink(alert, 'close'), style: 'destructive' } : null,
         alert.url ? { title: '🔗 OpsGenie', url: alert.url } : null,
       ].filter(Boolean);
       const text = this.formatOpsGenieAlertMessage(data);
