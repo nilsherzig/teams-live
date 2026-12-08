@@ -1,5 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-  <rect width="24" height="24" rx="3" fill="#FF318C"/>
-  <text x="3" y="13" font-family="DejaVu Sans, sans-serif" font-weight="bold" font-size="11" fill="#FFFFFF">YT</text>
-  <rect x="3" y="18" width="9" height="2.2" fill="#FFFFFF"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" fill="none" viewBox="0 0 32 32"><defs><linearGradient id="icon_svg__a" x1="-.051" x2="32.026" y1="16" y2="16" gradientUnits="userSpaceOnUse"><stop stop-color="#FB43FF"/><stop offset=".97" stop-color="#FB406D"/></linearGradient></defs><path fill="url(#icon_svg__a)" d="M.653 25.622a.125.125 0 0 1-.038-.155l3.818-7.863-4.404-5.259a.125.125 0 0 1 .016-.176L12.889 1.466a6.332 6.332 0 0 1 7.942-.13 6.296 6.296 0 0 1 1.798 7.718l-1.4 2.883c.547-.183 1.087-.35 1.622-.5l6.336-1.82c.07-.02.141.023.157.093l2.653 11.793a.127.127 0 0 1-.108.153c-.84.106-5.429.765-11.14 3.165-6.472 2.718-10.742 6.581-11.347 7.146a.123.123 0 0 1-.16.007L.653 25.622Z"/></svg>

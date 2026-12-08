@@ -40,7 +40,7 @@ out="$root/src/card-icons.mjs"
 //
 // The glyphs come from Simple Icons ${version} (CC0 1.0), flattened to one
 // colour each (GitLab orange, Atlassian blue) so they stay legible on light and
-// dark themes. YouTrack is a glyph of our own in its style
+// dark themes. YouTrack's is the icon YouTrack serves itself
 // (scripts/icons/youtrack.svg). The logos are trademarks of their owners and
 // only identify the service a card came from.
 
@@ -48,7 +48,8 @@ HEADER
   for spec in "${icons[@]}"; do
     IFS=: read -r key slug colour <<<"$spec"
     if [[ "$slug" == local ]]; then
-      # Brands Simple Icons does not carry (JetBrains asked for theirs to be removed): own glyph, own colours.
+      # Brands Simple Icons does not carry (JetBrains asked for theirs to be removed): the logo the
+      # product serves itself, in its own colours.
       cp "$root/scripts/icons/${key}.svg" "$work/${key}.svg"
     else
       sed "s/<path /<path fill=\"${colour}\" /" "$src/${slug}.svg" >"$work/${key}.svg"
