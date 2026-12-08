@@ -198,6 +198,7 @@ export function mdLink(text, url) {
 const SERVICES = {
   gitlab: 'GitLab',
   jira: 'Jira',
+  youtrack: 'YouTrack',
   opsgenie: 'OpsGenie',
   confluence: 'Confluence',
 };
@@ -661,7 +662,7 @@ export function buildMergeRequestCard(mr, { compact = false } = {}) {
   }
 
   const author = str(mr.author);
-  const jiraLabel = str(mr.jira?.key) || (safeHttpUrl(mr.jira?.url) ? 'Jira issue' : '');
+  const jiraLabel = str(mr.jira?.key) || (safeHttpUrl(mr.jira?.url) ? (mr.jira?.tracker === 'youtrack' ? 'YouTrack issue' : 'Jira issue') : '');
 
   return assembleCard({
     service: 'gitlab',
@@ -695,7 +696,7 @@ export function buildMergeRequestCard(mr, { compact = false } = {}) {
       pipelineFact(mr.pipeline, mr.pipelineKnown),
       ['Rebase', rebase],
       compact ? (autoMergeText ? autoMergeFact(autoMerge) : null) : autoMergeRegularFact(autoMerge, autoMergeText),
-      logoFact('Ticket', mdLink(jiraLabel, mr.jira?.url), 'jira'),
+      logoFact('Ticket', mdLink(jiraLabel, mr.jira?.url), mr.jira?.tracker === 'youtrack' ? 'youtrack' : 'jira'),
     ].filter(Boolean),
     actions: live
       ? [
@@ -789,8 +790,9 @@ function jiraPriorityIcon(priority) {
   return '🟡';
 }
 
-/** Jira issue. */
+/** Jira or YouTrack issue (`issue.tracker` says which; Jira when absent). */
 export function buildJiraIssueCard(issue) {
+  const service = issue.tracker === 'youtrack' ? 'youtrack' : 'jira';
   const category = str(issue.statusCategory).toLowerCase();
   const name = str(issue.status).toLowerCase();
   let style = 'emphasis';
@@ -805,10 +807,10 @@ export function buildJiraIssueCard(issue) {
   const priority = issue.priority || 'None';
 
   return assembleCard({
-    service: 'jira',
+    service,
     kind: `${typeIcon} ${type}`,
     style,
-    title: issue.summary || 'Jira issue',
+    title: issue.summary || `${SERVICES[service]} issue`,
     titleUrl: issue.url,
     ref: str(issue.key) ? { text: issue.key, url: issue.url } : null,
     facts: [

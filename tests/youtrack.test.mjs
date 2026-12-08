@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { JiraClient } from '../src/jira.mjs';
 import { YouTrackClient, YouTrackHttpError } from '../src/youtrack.mjs';
 import { routeIssueTrackers } from '../src/issue-trackers.mjs';
+import { buildJiraIssueCard } from '../src/cards.mjs';
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -51,8 +52,8 @@ test('YouTrack finds its own issue links, with or without slug or board paramete
   const { youtrack } = clients();
   const text = `see ${YT}/issue/new-7/some-title, ${YT}/agiles/1-2/current?issue=NEW-8 and ${JIRA}/browse/OLD-1`;
   assert.deepEqual(youtrack.findIssueLinks(text), [
-    { key: 'NEW-7', url: `${YT}/issue/NEW-7` },
-    { key: 'NEW-8', url: `${YT}/issue/NEW-8` },
+    { key: 'NEW-7', url: `${YT}/issue/NEW-7`, tracker: 'youtrack' },
+    { key: 'NEW-8', url: `${YT}/issue/NEW-8`, tracker: 'youtrack' },
   ]);
 });
 
@@ -68,6 +69,7 @@ test('getIssue maps YouTrack fields to the Jira shape', async () => {
     priority: 'Major',
     issueType: 'Bug',
     url: `${YT}/issue/NEW-7`,
+    tracker: 'youtrack',
   });
 });
 
@@ -95,14 +97,22 @@ test('the router sends keys of YouTrack projects to YouTrack and the rest to Jir
   // Links of both servers; a Jira link to a project that moved now opens YouTrack.
   const links = router.findIssueLinks(`${JIRA}/browse/OLD-1 ${YT}/issue/NEW-7 ${JIRA}/browse/NEW-9`);
   assert.deepEqual(links, [
-    { key: 'NEW-7', url: `${YT}/issue/NEW-7` },
+    { key: 'NEW-7', url: `${YT}/issue/NEW-7`, tracker: 'youtrack' },
     { key: 'OLD-1', url: `${JIRA}/browse/OLD-1` },
-    { key: 'NEW-9', url: `${YT}/issue/NEW-9` },
+    { key: 'NEW-9', url: `${YT}/issue/NEW-9`, tracker: 'youtrack' },
   ]);
 
   // Merge request branches and titles name the ticket the same way for both trackers.
-  assert.deepEqual(router.findAssociatedIssue({ source_branch: 'feature/NEW-12-thing' }), { key: 'NEW-12', url: `${YT}/issue/NEW-12` });
+  assert.deepEqual(router.findAssociatedIssue({ source_branch: 'feature/NEW-12-thing' }), { key: 'NEW-12', url: `${YT}/issue/NEW-12`, tracker: 'youtrack' });
   assert.deepEqual(router.findAssociatedIssue({ title: '[OLD-3] fix' }), { key: 'OLD-3', url: `${JIRA}/browse/OLD-3` });
   assert.equal(router.issueUrl('NEW-1'), `${YT}/issue/NEW-1`);
   assert.equal(router.baseUrl, JIRA);
+});
+
+test('a YouTrack ticket card says YouTrack in its header, a Jira one Jira', () => {
+  const issue = { key: 'NEW-7', summary: 'S', status: 'Open', url: `${YT}/issue/NEW-7` };
+  const yt = JSON.stringify(buildJiraIssueCard({ ...issue, tracker: 'youtrack' }));
+  assert.match(yt, /YouTrack/);
+  assert.doesNotMatch(yt, /Jira/);
+  assert.match(JSON.stringify(buildJiraIssueCard(issue)), /Jira/);
 });

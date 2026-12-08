@@ -13,7 +13,7 @@ export function routeIssueTrackers(jira, youtrack) {
   if (!youtrack?.isConfigured?.()) return jira;
   const jiraOn = () => Boolean(jira?.isConfigured?.());
   const trackerFor = (key) => (youtrack.ownsKey(key) || !jiraOn() ? youtrack : jira);
-  const remap = (issue) => (trackerFor(issue.key) === youtrack ? { ...issue, url: youtrack.issueUrl(issue.key) } : issue);
+  const remap = (issue) => (trackerFor(issue.key) === youtrack ? { ...issue, url: youtrack.issueUrl(issue.key), tracker: 'youtrack' } : issue);
   const merge = (first, rest) => {
     const seen = new Set(first.map((i) => i.key));
     return [...first, ...rest.filter((i) => !seen.has(i.key) && seen.add(i.key)).map(remap)];

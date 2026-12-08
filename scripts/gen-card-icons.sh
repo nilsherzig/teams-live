@@ -20,12 +20,13 @@ trap 'rm -rf "$work"' EXIT
 src="$work/pkg/package/icons"
 
 # key:Simple Icons slug:colour (GitLab orange, Atlassian blue: legible on a
-# light and a dark theme)
+# light and a dark theme). `local` takes scripts/icons/KEY.svg as it is.
 icons=(
   "gitlab:gitlab:#FC6D26"
   "jira:jira:#2684FF"
   "confluence:confluence:#2684FF"
   "opsgenie:opsgenie:#2684FF"
+  "youtrack:local:-"
 )
 
 px=16
@@ -39,13 +40,19 @@ out="$root/src/card-icons.mjs"
 //
 // The glyphs come from Simple Icons ${version} (CC0 1.0), flattened to one
 // colour each (GitLab orange, Atlassian blue) so they stay legible on light and
-// dark themes. The logos are trademarks of their owners and only identify the
-// service a card came from.
+// dark themes. YouTrack is a glyph of our own in its style
+// (scripts/icons/youtrack.svg). The logos are trademarks of their owners and
+// only identify the service a card came from.
 
 HEADER
   for spec in "${icons[@]}"; do
     IFS=: read -r key slug colour <<<"$spec"
-    sed "s/<path /<path fill=\"${colour}\" /" "$src/${slug}.svg" >"$work/${key}.svg"
+    if [[ "$slug" == local ]]; then
+      # Brands Simple Icons does not carry (JetBrains asked for theirs to be removed): own glyph, own colours.
+      cp "$root/scripts/icons/${key}.svg" "$work/${key}.svg"
+    else
+      sed "s/<path /<path fill=\"${colour}\" /" "$src/${slug}.svg" >"$work/${key}.svg"
+    fi
     magick -background none -density 1536 "$work/${key}.svg" -resize "$((px * s))x$((px * s))" \
       +dither -colors 16 -strip -define png:format=png8 -define png:compression-level=9 "$work/${key}.png"
     printf "const %s_PNG =\n  'data:image/png;base64,%s';\n\n" "${key^^}" "$(base64 -w0 "$work/${key}.png")"
@@ -56,6 +63,7 @@ export const SERVICE_ICONS = {
   jira: JIRA_PNG,
   confluence: CONFLUENCE_PNG,
   opsgenie: OPSGENIE_PNG,
+  youtrack: YOUTRACK_PNG,
 };
 FOOTER
 } >"$out"

@@ -2996,7 +2996,7 @@ export class MergeRequestWatcher {
         typeof mrDetails?.pipelineKnown === 'boolean' && !(mrDetails.pipeline && !pipeline)
           ? mrDetails.pipelineKnown
           : undefined,
-      jira: jiraTicket ? { key: jiraTicket.key, url: jiraTicket.url } : null,
+      jira: jiraTicket ? { key: jiraTicket.key, url: jiraTicket.url, tracker: jiraTicket.tracker } : null,
     }, { compact: this.config.teams?.compact_cards === true });
   }
 
@@ -5900,7 +5900,7 @@ export class MergeRequestWatcher {
         // is known). isBotMr is a heuristic (name, username and title patterns): a human it takes for
         // a bot is listed with the bots and has no slot, a limit of that classification, not of the slots.
         avatarSlot: Boolean(authorPersons) && Boolean(mr.author) && typeof mr.author === 'object' && !isBotMr(mr),
-        jira: jiraTicket ? { key: jiraTicket.key, url: jiraTicket.url } : null,
+        jira: jiraTicket ? { key: jiraTicket.key, url: jiraTicket.url, tracker: jiraTicket.tracker } : null,
         badges: [approvalText, rebaseText, autoMerge ? '🔀 auto-merge' : ''].filter(Boolean),
       };
     };

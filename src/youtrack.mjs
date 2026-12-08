@@ -121,7 +121,7 @@ export class YouTrackClient {
       key = key.toUpperCase();
       if (seen.has(key)) continue;
       seen.add(key);
-      results.push({ key, url: this.issueUrl(key) });
+      results.push({ key, url: this.issueUrl(key), tracker: 'youtrack' });
     }
     return results;
   }
@@ -215,6 +215,7 @@ export class YouTrackClient {
       priority: customField(issue, 'Priority')?.name || 'None',
       issueType: customField(issue, 'Type')?.name || 'Task',
       url: this.issueUrl(key),
+      tracker: 'youtrack',
     };
   }
 }

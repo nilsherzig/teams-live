@@ -4,8 +4,9 @@
 //
 // The glyphs come from Simple Icons 14.15.0 (CC0 1.0), flattened to one
 // colour each (GitLab orange, Atlassian blue) so they stay legible on light and
-// dark themes. The logos are trademarks of their owners and only identify the
-// service a card came from.
+// dark themes. YouTrack is a glyph of our own in its style
+// (scripts/icons/youtrack.svg). The logos are trademarks of their owners and
+// only identify the service a card came from.
 
 const GITLAB_PNG =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAMAAABg3Am1AAAABlBMVEUAAAD8bSYb56NsAAAAAXRSTlMAQObYZgAAAIJJREFUSMft1sEBgDAIQ1H//ks7AJQktb3JkeZdtIjPs1uQncIkmtPrACbRnKYAB1A7jPkvAA9QO4x5akcADgDGPLUjALUjagtAKFJAWD+48Vx33vT9y5eIdkaMvCvWg6jjhhDDbuRHIj7rdn4lxPaN4o1wNnyWl+vCXGqWOPivktQLYtgFCa9736MAAAAASUVORK5CYII=';
@@ -19,9 +20,13 @@ const CONFLUENCE_PNG =
 const OPSGENIE_PNG =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAMAAABg3Am1AAAABlBMVEUAAAAmhP/rSjFfAAAAAXRSTlMAQObYZgAAAI5JREFUSMftlksKgEAMQ5P7X1pwNqM0bYMVXJiVtHmi048CkbiEnrjJ9XcI3uX66foLgibBGYCu/weeHatfOIwAs+3tD5A3ostx9SfUdsv4UjxJKyx3kYjr9xQZeZDsAaziKpOVMMqlJQ8aougRluqOp24q1+8DcP0Z8fZe+trWmP+wXxHzbwNtuf4TEYkDYSoD/6247iAAAAAASUVORK5CYII=';
 
+const YOUTRACK_PNG =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAMAAABg3Am1AAAAIVBMVEUAAAD/MYz/L4v/O5L/S5v/pc3/6vP/0ub/Yqf//v7/hrsQhSGJAAAAAXRSTlMAQObYZgAAAPBJREFUSMflllsSwyAIRQMiPva/4BJNY3w0lbaZfuR+qeEMoARdFhEgTAhhyQKFtPaJ0AKg1II6e9R7+BBA0e61VwcYEhko40Y9YJnZmn3oHB/lTAug5xCCF9cYZcBpWtQDAHZdJ0RaTSMlD8l47AGQnHy0TxBS5GlpnMMWFHufAsK8Uyscx7u0B7X5KSsWXx1cDipnMgVIUDlJj3MeNoMS0Hsg5004D9AtASk5dwSk7uLZOUBTZ4e/6gXQ1Bk006+awC2B02Y3Ak6bXQ8g1Z2O6xIZAXWnC3UR/gMA42Mjb362rddfite/BPSPE+Xz5wGjAxLZrzgC/gAAAABJRU5ErkJggg==';
+
 export const SERVICE_ICONS = {
   gitlab: GITLAB_PNG,
   jira: JIRA_PNG,
   confluence: CONFLUENCE_PNG,
   opsgenie: OPSGENIE_PNG,
+  youtrack: YOUTRACK_PNG,
 };
