@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import { ApproveServer } from '../src/approve.mjs';
 import { liveScript } from '../src/approve-page.mjs';
 import { BATCH_APPROVAL_SCRIPT } from '../src/batch-approval-page.mjs';
-import { DEFAULT_LAYOUT, dailySection, dashboardBody, alertDetail, diffsSection, issueDetail, DASHBOARD_CSS, absenceCalendar, mergeAbsences, teamLeaveSection, dashboardPeople, leaveSection, linkify, oncallSection, mergeButton, personDetail, personRef, mrDetail, sprintSection, NOTIFY_DEFAULTS, NOTIFY_KINDS, normalizeNotifySettings, wantsEvent, alertsSection, dashboardScript, defaultFilter, jiraWikiToHtml, markdownToHtml, isBotMr, meetingsSection, mrFilters, mrsSection, normalizeMr, notifyEvents, serviceWorkerScript, settingsSection, statsSection, webLink } from '../src/dashboard.mjs';
+import { DEFAULT_LAYOUT, dailySection, dashboardBody, alertDetail, diffsSection, issueDetail, DASHBOARD_CSS, absenceCalendar, mergeAbsences, teamLeaveSection, dashboardPeople, leaveSection, linkify, oncallSection, mergeButton, personDetail, personRef, mrDetail, sprintSection, NOTIFY_DEFAULTS, NOTIFY_KINDS, normalizeNotifySettings, wantsEvent, alertsSection, dashboardScript, defaultFilter, jiraWikiToHtml, issueStatusTone, markdownToHtml, isBotMr, meetingsSection, mrFilters, mrsSection, normalizeMr, notifyEvents, serviceWorkerScript, settingsSection, statsSection, webLink } from '../src/dashboard.mjs';
 
 // The signed-in dashboard: GitLab sign-in without a card link, only for members of the configured group,
 // merge requests read with the visitor's token, the bot's sources shown next to them, inline approvals sent once.
@@ -1420,4 +1420,12 @@ test('Jira descriptions render the brace form of bold and friends, and backtick 
   assert.equal(jiraWikiToHtml('{*}3. A change.\\{*}'), '<p><strong>3. A change.</strong></p>');
   assert.equal(jiraWikiToHtml('{_}it{_}alic and +under+ and `spec.x`'), '<p><em>it</em>alic and <ins>under</ins> and <code>spec.x</code></p>');
   assert.equal(jiraWikiToHtml('a - b - c, x*y*z, 2*3, C++'), '<p>a - b - c, x*y*z, 2*3, C++</p>');
+});
+
+test('ticket statuses get a colour by name, then by category', () => {
+  const tones = Object.fromEntries(['Open', 'To Do', 'In Progress', 'In Review', 'Waiting for customer', 'Done', 'Solved', "Won't Fix", 'Reopened'].map((s) => [s, issueStatusTone(s)]));
+  assert.deepEqual(tones, { Open: 'todo', 'To Do': 'todo', 'In Progress': 'run', 'In Review': 'review', 'Waiting for customer': 'warn', Done: 'ok', Solved: 'ok', "Won't Fix": 'bad', Reopened: 'todo' });
+  assert.equal(issueStatusTone('Gamma', 'indeterminate'), 'run');
+  assert.equal(issueStatusTone('Gamma', 'done'), 'ok');
+  assert.equal(issueStatusTone('Gamma'), 'idle');
 });

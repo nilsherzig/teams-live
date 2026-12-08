@@ -498,6 +498,23 @@ export function sprintSection(state, ctx) {
   return `${bulkBar}<div class="board">${cols}</div>`;
 }
 
+/**
+ * The colour of a Jira or YouTrack status, by its name first (the trackers' workflows differ), then by Jira's
+ * status category: to do teal, in progress blue, in review purple, waiting amber, done green, dropped red.
+ */
+export function issueStatusTone(status, category = '') {
+  const s = lower(status);
+  if (/won.?t|reject|cancel|duplicate|obsolete|invalid|declin/.test(s)) return 'bad';
+  if (/done|closed|resolved|fixed|solved|complete|verified|released|deployed/.test(s)) return 'ok';
+  if (/review|test|\bqa\b|verif|approv/.test(s)) return 'review';
+  if (/block|wait|hold|pending|feedback|paused|stuck|need/.test(s)) return 'warn';
+  if (/progress|doing|develop|working|implement|active/.test(s)) return 'run';
+  if (/open|to ?do|new|backlog|reopen|submitted|selected|ready|triage/.test(s)) return 'todo';
+  if (category === 'done') return 'ok';
+  if (category === 'indeterminate') return 'run';
+  return category === 'new' ? 'todo' : 'idle';
+}
+
 /** The Helpdesk card: the tickets of the configured query, in its order; a row opens the ticket panel. */
 export function helpdeskSection(state, ctx) {
   if (!state || state.off) return '<p class="empty">The helpdesk query is not configured.</p>';
@@ -506,7 +523,7 @@ export function helpdeskSection(state, ctx) {
   if (!tickets.length) return `<p class="empty ok">${ICONS.check}No open helpdesk tickets.</p>`;
   const me = lower(ctx.name);
   const rows = tickets.map((t) => {
-    const tone = t.statusCategory === 'done' ? 'ok' : t.statusCategory === 'indeterminate' ? 'run' : 'idle';
+    const tone = issueStatusTone(t.status, t.statusCategory);
     const mine = me && lower(t.assignee) === me;
     return (
       `<li class="hd${mine ? ' mine' : ''}" data-key="${escapeHtml(t.key)}" data-issue="${escapeHtml(t.key)}" role="button" tabindex="0" aria-label="${escapeHtml(`${t.key}: ${t.summary}`)}">` +
@@ -1162,7 +1179,7 @@ export function issueDetail(i, ctx, mrs = [], { mrsPending = false } = {}) {
     '<div class="dmeta">' +
     facts([
       // Compact, like the merge request panel: one row each for the state, the people and the dates.
-      ['Status', `<span class="dstate"><span class="pill pill-${i.statusCategory === 'done' ? 'ok' : i.statusCategory === 'indeterminate' ? 'run' : 'idle'}">${escapeHtml(i.status)}</span>${[i.issueType, i.priority && `${i.priority} priority`].filter(Boolean).map((x) => `<span class="note">${escapeHtml(x)}</span>`).join('')}</span>`],
+      ['Status', `<span class="dstate"><span class="pill pill-${issueStatusTone(i.status, i.statusCategory)}">${escapeHtml(i.status)}</span>${[i.issueType, i.priority && `${i.priority} priority`].filter(Boolean).map((x) => `<span class="note">${escapeHtml(x)}</span>`).join('')}</span>`],
       ['Assignee', `<span class="dstate"><span class="who">${personRef(i.assignee || 'Unassigned', ctx.avatars)}</span>${i.reporter && i.reporter !== i.assignee ? `<span class="note">reported by</span><span class="who">${personRef(i.reporter, ctx.avatars)}</span>` : ''}</span>`],
       ['Labels', (i.labels || []).map((l) => `<span class="lbl">${escapeHtml(l)}</span>`).join(' ')],
       ['Created', escapeHtml(`${when(i.created, ctx)}${i.updated && i.updated !== i.created ? ` · updated ${ago(i.updated, ctx.now)}` : ''}`)],
