@@ -1144,7 +1144,8 @@ function issueMrsSection(mrs, ctx, pending = false) {
     // GitLab's icon of the state; a merge request of unknown state (only linked from the ticket) gets the plain one.
     const icon = MR_STATE_ICONS[mr.draft && mr.state === 'opened' ? 'draft' : mr.state === 'opened' ? 'open' : mr.state] || MR_STATE_ICONS.open;
     const state = `<span class="mrst mrst-${tone}" role="img" title="${escapeHtml(text)}" aria-label="${escapeHtml(text)}">${icon}</span>`;
-    const label = `${state}<code>${escapeHtml(mr.ref || mr.url)}</code><span class="t">${escapeHtml(mr.title || '')}</span>`;
+    // The title only: the reference is in the tooltip and the link.
+    const label = `${state}<span class="t" title="${escapeHtml(mr.ref || mr.url)}">${escapeHtml(mr.title || mr.ref || mr.url || '')}</span>`;
     const url = mr.provider === 'github' ? webLink(mr.url) : safeLink(mr.url, ctx.host);
     if (mr.listed) {
       const ext = url ? `<a class="mr-ext" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" title="Open in ${mr.provider === 'github' ? 'GitHub' : 'GitLab'}" aria-label="Open ${escapeHtml(mr.ref)} in ${mr.provider === 'github' ? 'GitHub' : 'GitLab'}">${ICONS.ext}</a>` : '';

@@ -754,11 +754,11 @@ test('a ticket panel lists its merge requests: on the dashboard, found in GitLab
     await fetch(`${base}/approve/dashboard`, { headers: { Cookie: cookie } });
     const d = await (await fetch(`${base}/approve/dashboard/issue?key=ABC-1`, { headers: { Cookie: cookie } })).json();
     assert.match(d.html, /<h3 class="dsub">Merge requests<\/h3><ul class="dmrs">/);
-    assert.match(d.html, /<button type="button" class="dmr" data-mr="group\/app!7"[^>]*><span class="mrst mrst-ok" role="img" title="Open" aria-label="Open"><svg class="gli"[^>]*>.*?<\/svg><\/span><code>group\/app!7<\/code>/, 'the listed one opens its panel');
-    assert.match(d.html, /<a class="dmr" href="https:\/\/git\.example\.com\/group\/app\/-\/merge_requests\/5"[^>]*><span class="mrst mrst-merged" role="img" title="Merged" aria-label="Merged"><svg class="gli"[^>]*>.*?<\/svg><\/span><code>group\/app!5<\/code><span class="t">ABC-1: done before<\/span>/);
-    assert.match(d.html, /<span class="mrst mrst-idle" role="img" title="Linked" aria-label="Linked"><svg class="gli"[^>]*>.*?<\/svg><\/span><code>group\/other!3<\/code><span class="t">Linked in Jira<\/span>/);
+    assert.match(d.html, /<button type="button" class="dmr" data-mr="group\/app!7"[^>]*><span class="mrst mrst-ok" role="img" title="Open" aria-label="Open"><svg class="gli"[^>]*>.*?<\/svg><\/span><span class="t" title="group\/app!7">/, 'the listed one opens its panel');
+    assert.match(d.html, /<a class="dmr" href="https:\/\/git\.example\.com\/group\/app\/-\/merge_requests\/5"[^>]*><span class="mrst mrst-merged" role="img" title="Merged" aria-label="Merged"><svg class="gli"[^>]*>.*?<\/svg><\/span><span class="t" title="group\/app!5">ABC-1: done before<\/span>/);
+    assert.match(d.html, /<span class="mrst mrst-idle" role="img" title="Linked" aria-label="Linked"><svg class="gli"[^>]*>.*?<\/svg><\/span><span class="t" title="group\/other!3">Linked in Jira<\/span>/);
     assert.doesNotMatch(d.html, /group\/app!6/, 'ABC-12 is not ABC-1');
-    assert.equal((d.html.match(/group\/app!7<\/code>/g) || []).length, 1, 'one entry per merge request');
+    assert.equal((d.html.match(/data-mr="group\/app!7"/g) || []).length, 1, 'one entry per merge request');
     const search = seen.find((c) => c.url.includes('/groups/group/merge_requests?'));
     assert.equal(search.options.headers.Authorization, 'Bearer tok', 'searched with the visitor\'s token');
   });
