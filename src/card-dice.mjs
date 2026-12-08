@@ -167,7 +167,7 @@ export function formatDiceMarkdown(result, who = '') {
   return `🎲 ${lead}rolled **${diceNotation(result)}**: **${result.total}**${breakdown ? ` = ${breakdown}` : ''}${mark}`;
 }
 
-function chip(roll, sides, mark) {
+function chip(roll, sides, mark, digits = 1) {
   const text = sides === 6 ? D6_FACES[roll.value - 1] : String(roll.value);
   const colour = roll.dropped ? undefined : mark === 'max' ? 'Good' : mark === 'min' ? 'Attention' : 'Accent';
   return {
@@ -178,7 +178,7 @@ function chip(roll, sides, mark) {
     verticalContentAlignment: 'Center',
     items: [
       textBlock(text, {
-        size: sides === 6 ? 'ExtraLarge' : 'Large',
+        size: sides === 6 ? 'ExtraLarge' : digits >= 4 ? 'Medium' : 'Large',
         weight: 'Bolder',
         wrap: false,
         spacing: 'None',
@@ -191,12 +191,15 @@ function chip(roll, sides, mark) {
 
 function chipRows(result) {
   const rows = [];
-  for (let i = 0; i < result.rolls.length; i += CHIPS_PER_ROW) {
-    const slice = result.rolls.slice(i, i + CHIPS_PER_ROW);
+  // Fewer chips per row for long numbers, so a 3- or 4-digit roll is not cut off on a phone.
+  const digits = Math.max(1, ...result.rolls.map((roll) => String(roll.value ?? roll).length));
+  const perRow = digits <= 2 ? CHIPS_PER_ROW : 3;
+  for (let i = 0; i < result.rolls.length; i += perRow) {
+    const slice = result.rolls.slice(i, i + perRow);
     rows.push({
       type: 'ColumnSet',
       spacing: i === 0 ? 'Small' : 'None',
-      columns: slice.map((roll) => chip(roll, result.sides, roll.dropped ? null : result.natural)),
+      columns: slice.map((roll) => chip(roll, result.sides, roll.dropped ? null : result.natural, digits)),
     });
   }
   return rows;

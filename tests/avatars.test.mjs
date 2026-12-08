@@ -891,7 +891,8 @@ test('approval row: a pending request shows only the gray pill with the real cou
   for (const [given, required] of [[0, 2], [1, 2], [2, 3]]) {
     const card = buildMergeRequestCard({ ...MR, approved: false, approvedBy: [], approvalsGiven: given, approvalsRequired: required, avatars: { 'Carol Example': URI } });
     const row = factOf(card, 'Approval');
-    assert.deepEqual(row.columns.map((c) => c.width).slice(1), ['auto'], 'label, then the pill image only');
+    assert.deepEqual(row.columns.map((c) => c.width).slice(1), ['stretch'], 'label, then the pill image only');
+    assert.deepEqual(row.columns[1].items.map((i) => i.type), ['Image']);
     assert.equal(pillOf(row).altText, `${given} of ${required} Approvals`);
     assert.match(pillOf(row).url, /^data:image\/png;base64,/);
   }

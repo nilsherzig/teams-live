@@ -20,17 +20,18 @@ test('multi-MR card links titles and references, shows people, merged progress a
   assert.match(content, /1\/2/);
   assert.match(content, /Alice Example/);
   assert.match(content, /Bob Example/);
-  assert.match(content, /Approve all/);
-  assert.match(content, /Open all/);
+  assert.match(content, /👍 Approve"/);
+  assert.match(content, /🔗 Open"/);
   assert.equal((content.match(/Action.OpenUrl/g) || []).length, 4);
   assert.match(content, /merge_requests\/1/);
   assert.match(content, /merge_requests\/2/);
 });
 
 test('multi-MR card offers Merge all only with a merge link', () => {
-  assert.doesNotMatch(JSON.stringify(buildMultiMrCard(rows, { approveUrl: 'https://example.com/approve' })), /Merge all/);
+  // Short button titles (Approve, Merge, Open), so three buttons fit a phone.
+  assert.doesNotMatch(JSON.stringify(buildMultiMrCard(rows, { approveUrl: 'https://example.com/approve' })), /🔀 Merge/);
   const content = JSON.stringify(buildMultiMrCard(rows, { approveUrl: 'https://example.com/approve', mergeUrl: 'https://example.com/merge', openUrl: 'https://example.com/open' }));
-  assert.match(content, /👍 Approve all[\s\S]*🔀 Merge all[\s\S]*🔗 Open all/);
+  assert.match(content, /👍 Approve"[\s\S]*🔀 Merge"[\s\S]*🔗 Open"/);
 });
 
 test('Merge all checks every member again and merges only the mergeable ones at their head', async () => {

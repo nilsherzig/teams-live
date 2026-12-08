@@ -13,11 +13,15 @@ const baseMr = {
 const rows = (card) =>
   card.body[0].items.filter((i) => i.type === 'ColumnSet' && /^\d+px$/.test(i.columns[0]?.width || ''));
 const statusRow = (card) => rows(card).find((r) => r.columns[0].items[0].text === 'Status');
-const badgeImage = (card) => statusRow(card).columns.flatMap((c) => c.items).find((i) => i.type === 'Image');
+const badgeImage = (card) => statusRow(card).columns.flatMap((c) => c.items).flatMap((i) => (i.type === 'Container' && i.layouts ? i.items : [i])).find((i) => i.type === 'Image');
+// The text after the pill: in the flow container next to it (it wraps under the pill on a phone).
 const trailText = (card) =>
   statusRow(card)
-    .columns.slice(2)
-    .flatMap((c) => c.items.map((i) => i.text));
+    .columns.slice(1)
+    .flatMap((c) => c.items)
+    .flatMap((i) => (i.type === 'Container' && i.layouts ? i.items : [i]))
+    .filter((i) => i.type === 'TextBlock')
+    .map((i) => i.text);
 
 test('the badge assets: one PNG pill per state, with its state in words as altText', () => {
   assert.deepEqual(Object.keys(MR_BADGES).sort(), ['closed', 'draft', 'merged', 'open']);

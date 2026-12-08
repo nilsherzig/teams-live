@@ -55,7 +55,8 @@ export function buildMultiMrCard(mrs, { approveUrl = null, mergeUrl = null, open
     return {
       type: 'Container', separator: true, spacing: 'Medium', items: [
         columns([column([images ? image(glyph, mr.draft && mr.state === 'open' ? 'Draft' : mr.state || 'open') : textBlock(mr.state === 'merged' ? '🔀' : '◉')]), column([target], 'stretch'), column([textBlock(mdLink(number, url), { size: 'Large', weight: 'Bolder' })])]),
-        columns(metadata),
+        // Project, picture and author flow: on a phone a long project path wraps instead of squeezing the name.
+        { type: 'Container', spacing: 'Small', layouts: [{ type: 'Layout.Flow', horizontalItemsAlignment: 'Left', verticalItemsAlignment: 'Center', columnSpacing: 'Small', rowSpacing: 'None' }], items: metadata.flatMap((c) => c.items) },
         ...(statuses.length ? [{ type: 'Container', spacing: 'Small', layouts: [{ type: 'Layout.Flow', horizontalItemsAlignment: 'Left', verticalItemsAlignment: 'Center', columnSpacing: 'Small', rowSpacing: 'Small' }], items: statuses }] : []),
       ],
     };
@@ -68,7 +69,8 @@ export function buildMultiMrCard(mrs, { approveUrl = null, mergeUrl = null, open
       row,
       ...(mrs[index].sectionNote ? [textBlock(mrs[index].sectionNote, { size: 'Small', isSubtle: true })] : []),
     ])] : rows,
-    actions: [{ title: '👍 Approve all', url: approveUrl }, { title: '🔀 Merge all', url: mergeUrl }, { title: '🔗 Open all', url: openUrl }],
+    // Short titles: three buttons must fit a phone's width side by side (the card is about all of them anyway).
+    actions: [{ title: '👍 Approve', url: approveUrl }, { title: '🔀 Merge', url: mergeUrl }, { title: '🔗 Open', url: openUrl }],
     fallbackText,
   });
 }

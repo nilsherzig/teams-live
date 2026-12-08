@@ -3704,7 +3704,7 @@ export class MergeRequestWatcher {
       const actions = [
         open && !alert.acknowledged && alertLink(alert, 'acknowledge') ? { title: '✅ Acknowledge', url: alertLink(alert, 'acknowledge'), style: 'positive' } : null,
         open && alertLink(alert, 'close') ? { title: '✖️ Close', url: alertLink(alert, 'close'), style: 'destructive' } : null,
-        alert.url ? { title: '🔗 OpsGenie', url: alert.url } : null,
+        // No OpsGenie button: the title links there, and a third button would not fit a phone.
       ].filter(Boolean);
       const text = this.formatOpsGenieAlertMessage(data);
       message = this.richMessage(text, () =>

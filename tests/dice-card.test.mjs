@@ -164,3 +164,19 @@ test('the pick card highlights the winner and lists every option', () => {
   assert.ok(t.includes('• pizza') && t.includes('• tacos'));
   assert.ok(t.includes('Alice Example drew from 3 options'));
 });
+
+test('long rolls get fewer chips per row, so they fit a phone', () => {
+  const rows = (card) => {
+    const out = [];
+    const walk = (n) => {
+      if (Array.isArray(n)) return n.forEach(walk);
+      if (!n || typeof n !== 'object') return;
+      if (n.type === 'ColumnSet' && n.columns?.every((c) => c.style === 'default')) out.push(n.columns.length);
+      Object.values(n).forEach(walk);
+    };
+    walk(card.body);
+    return out;
+  };
+  assert.deepEqual(rows(buildDiceCard(rollDice(parseDiceArgs(['6d20']), seq(...Array(6).fill(at(12, 20)))))), [5, 1]);
+  assert.deepEqual(rows(buildDiceCard(rollDice(parseDiceArgs(['4d1000']), seq(...Array(4).fill(at(124, 1000)))))), [3, 1]);
+});

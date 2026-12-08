@@ -33,7 +33,7 @@ const summary = (s) => json({ data: { project: { mergeRequest: { diffStatsSummar
 
 test('the card shows coloured +/- line totals with textual signs', () => {
   const block = statsBlock(buildMergeRequestCard({ ...base, diffStats: { additions: 1822, deletions: 144 } }));
-  assert.equal(texts(block), 'GitLab · Merge request  +1822 −144');
+  assert.equal(texts(block), 'Merge request  +1822 −144');
   assert.equal(block.inlines[2].color, 'Good');
   assert.equal(block.inlines[4].color, 'Attention');
   assert.equal(block.inlines[0].isSubtle, true);
@@ -45,11 +45,11 @@ test('the card shows coloured +/- line totals with textual signs', () => {
 });
 
 test('zero totals are shown, unknown or malformed totals are omitted', () => {
-  assert.equal(texts(statsBlock(buildMergeRequestCard({ ...base, diffStats: { additions: 0, deletions: 0 } }))), 'GitLab · Merge request  +0 −0');
+  assert.equal(texts(statsBlock(buildMergeRequestCard({ ...base, diffStats: { additions: 0, deletions: 0 } }))), 'Merge request  +0 −0');
   for (const diffStats of [undefined, null, {}, { additions: 5 }, { additions: '5', deletions: 1 }, { additions: -1, deletions: 0 }, { additions: 1.5, deletions: 0 }, { additions: NaN, deletions: 0 }]) {
     const card = buildMergeRequestCard({ ...base, diffStats });
     assert.equal(statsBlock(card), undefined, JSON.stringify(diffStats));
-    assert.equal(headerBlock(card).text, 'GitLab · Merge request', 'the plain header label is unchanged');
+    assert.equal(headerBlock(card).text, 'Merge request', 'the plain header label is unchanged');
   }
 });
 
@@ -134,8 +134,8 @@ test('an in-place refresh keeps the last known totals of the same head commit wh
   watcher.saveState = () => {};
   const mr = { project: 'group/app', iid: 7, title: 'Example' };
   const details = { sha: SHA, title: 'Example', diffStats: { additions: 10, deletions: 4, files: 1 } };
-  assert.equal(texts(statsBlock(watcher.buildMrCard(mr, details))), 'GitLab · Merge request  +10 −4');
-  assert.equal(texts(statsBlock(watcher.buildMrCard(mr, { ...details, diffStats: null }))), 'GitLab · Merge request  +10 −4');
+  assert.equal(texts(statsBlock(watcher.buildMrCard(mr, details))), 'Merge request  +10 −4');
+  assert.equal(texts(statsBlock(watcher.buildMrCard(mr, { ...details, diffStats: null }))), 'Merge request  +10 −4');
   // Another head commit: the old totals no longer apply, so the row is left out.
   assert.equal(statsBlock(watcher.buildMrCard(mr, { ...details, sha: 'd'.repeat(40), diffStats: null })), undefined);
 });
@@ -152,7 +152,7 @@ test('the merge request title is one size larger than other cards and is a wrapp
   assert.equal(title.wrap, true);
   assert.equal(title.text, 'Example');
   assert.equal(head.type, 'ColumnSet', 'the header, with its counts, is untouched');
-  assert.equal(texts(headerBlock(card)), 'GitLab · Merge request  +42 −7');
+  assert.equal(texts(headerBlock(card)), 'Merge request  +42 −7');
   const job = buildJobCard({ name: 'build', project: 'group/app', url: 'https://gitlab.example.com/j', status: 'success' });
   assert.equal(job.body[0].items[1].size, 'Medium', 'only the merge request title grows');
 });

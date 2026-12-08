@@ -23,23 +23,25 @@ const plain = (text) => text.replace(/\[((?:\\.|[^\]\\])*)\]\([^)]*\)/g, '$1').r
 // that replace the FactSet: a bold fixed-width label column, then the value ("Ticket" has a logo column too).
 const factRows = (card) =>
   items(card).filter((i) => i.type === 'ColumnSet' && i.columns[0]?.items[0]?.weight === 'Bolder' && /^\d+px$/.test(i.columns[0].width));
-const rawFacts = (card) => {
-  const set = items(card).find((i) => i.type === 'FactSet');
-  return {
-    ...Object.fromEntries((set?.facts || []).map((f) => [f.title, f.value])),
-    ...Object.fromEntries(
-      factRows(card).map((r) => [
-        r.columns[0].items[0].text,
-        r.columns
-          .slice(1)
-          .flatMap((c) => c.items)
-          .map((i) => (i.type === 'Image' && /^(19|20|22)px$/.test(i.height) ? i.altText : i.type === 'TextBlock' ? i.text : null))
-          .filter(Boolean)
-          .join(' '),
-      ])
-    ),
-  };
-};
+// A long value is stacked: a container with the bold label over the value (see isLongFactValue).
+const stackedFacts = (card) =>
+  items(card).filter((i) => i.type === 'Container' && !i.selectAction && i.items?.length === 2 && i.items[0].weight === 'Bolder' && i.items[1].type === 'TextBlock');
+// The value of a row, with a Layout.Flow container (a pill and its text) read as its items.
+const rowValueItems = (columns) =>
+  columns.flatMap((c) => c.items).flatMap((i) => (i.type === 'Container' && i.layouts ? i.items : [i]));
+const rawFacts = (card) => ({
+  ...Object.fromEntries(items(card).filter((i) => i.type === 'FactSet').flatMap((set) => set.facts.map((f) => [f.title, f.value]))),
+  ...Object.fromEntries(stackedFacts(card).map((c) => [c.items[0].text, c.items[1].text])),
+  ...Object.fromEntries(
+    factRows(card).map((r) => [
+      r.columns[0].items[0].text,
+      rowValueItems(r.columns.slice(1))
+        .map((i) => (i.type === 'Image' && /^(19|20|22)px$/.test(i.height) ? i.altText : i.type === 'TextBlock' ? i.text : null))
+        .filter(Boolean)
+        .join(' '),
+    ])
+  ),
+});
 const facts = (card) => Object.fromEntries(Object.entries(rawFacts(card)).map(([k, v]) => [k, plain(v)]));
 const style = (card) => card.body[0].style;
 const header = (card) => items(card)[0];
@@ -196,13 +198,13 @@ test('job card shows stage, ref, duration, failure reason, pipeline and MR', () 
   const f = facts(card);
   assert.equal(f.Status, 'Failed');
   assert.equal(f.Stage, 'test');
-  assert.equal(f['Failure reason'], 'script_failure');
+  assert.equal(f.Reason, 'script_failure');
   assert.equal(f.Pipeline, 'Failed (#7)');
   assert.equal(f['Merge request'], '!42 Add example feature');
 
   const ok = buildJobCard({ id: 100, name: 'lint', status: 'success', failureReason: 'ignored' });
   assert.equal(style(ok), 'emphasis');
-  assert.equal(facts(ok)['Failure reason'], undefined);
+  assert.equal(facts(ok).Reason, undefined);
 });
 
 test('pipeline card', () => {
@@ -242,7 +244,7 @@ test('jira issue card styles by status and shows assignee/priority', () => {
   const card = buildJiraIssueCard(issue);
   assertValidCard(card);
   assert.equal(mainTitle(card), 'Something is broken');
-  assert.equal(headerLabel(card), 'Jira \u00b7 \u{1F41B} Bug');
+  assert.equal(headerLabel(card), '\u{1F41B} Bug');
   // The key is in the header slot, once; no small repeat under the title.
   assert.equal(headerRef(card), `[EX-1](${issue.url})`);
   assert.equal(subtitle(card), undefined);
@@ -271,7 +273,7 @@ test('opsgenie alert card styles by priority, acknowledgement and status', () =>
   const card = buildOpsGenieAlertCard(alert);
   assertValidCard(card);
   assert.equal(mainTitle(card), 'Disk almost full');
-  assert.equal(headerLabel(card), 'OpsGenie \u00b7 Alert');
+  assert.equal(headerLabel(card), 'Alert');
   assert.equal(subtitle(card), '#123');
   // The container stays neutral: the badges carry the colours.
   assert.equal(style(card), 'emphasis');
@@ -337,7 +339,7 @@ test('confluence page card', () => {
   });
   assertValidCard(card);
   assert.equal(mainTitle(card), 'Runbook');
-  assert.deepEqual(facts(card), { Space: 'Operations (OPS)', 'Last edited by': 'Alice Example' });
+  assert.deepEqual(facts(card), { Space: 'Operations (OPS)', 'Edited by': 'Alice Example' });
   assert.equal(rawTitle(card), '[Runbook](https://confluence.example.com/pages/1)');
 
   const noSpaceName = buildConfluencePageCard({ title: 'Page', spaceKey: 'OPS', url: 'https://confluence.example.com/pages/2' });
@@ -356,14 +358,14 @@ test('cards never contain empty facts', () => {
   assert.equal(card.actions, undefined);
 });
 
-test('every card has a compact branded header: logo plus "Service - kind"', () => {
+test('every card has a compact branded header: the service logo plus the kind', () => {
   const cases = [
-    [buildMergeRequestCard({ ...baseMr, state: 'open' }), 'GitLab', 'GitLab \u00b7 Merge request', undefined],
-    [buildJobCard({ id: 5, name: 'build', status: 'failed', project: 'group/project' }), 'GitLab', 'GitLab \u00b7 CI job', 'group/project'],
-    [buildPipelineCard({ id: 9, status: 'success', project: 'group/project' }), 'GitLab', 'GitLab \u00b7 Pipeline', undefined],
-    [buildJiraIssueCard({ key: 'EX-1', summary: 'S', issueType: 'Story', status: 'Open' }), 'Jira', 'Jira \u00b7 \u{1F4D6} Story', undefined],
-    [buildOpsGenieAlertCard({ message: 'M', tinyId: '7' }), 'OpsGenie', 'OpsGenie \u00b7 Alert', '#7'],
-    [buildConfluencePageCard({ title: 'T', spaceKey: 'EX' }), 'Confluence', 'Confluence \u00b7 Page', undefined],
+    [buildMergeRequestCard({ ...baseMr, state: 'open' }), 'GitLab', 'Merge request', undefined],
+    [buildJobCard({ id: 5, name: 'build', status: 'failed', project: 'group/project' }), 'GitLab', 'CI job', 'group/project'],
+    [buildPipelineCard({ id: 9, status: 'success', project: 'group/project' }), 'GitLab', 'Pipeline', undefined],
+    [buildJiraIssueCard({ key: 'EX-1', summary: 'S', issueType: 'Story', status: 'Open' }), 'Jira', '\u{1F4D6} Story', undefined],
+    [buildOpsGenieAlertCard({ message: 'M', tinyId: '7' }), 'OpsGenie', 'Alert', '#7'],
+    [buildConfluencePageCard({ title: 'T', spaceKey: 'EX' }), 'Confluence', 'Page', undefined],
   ];
   const icons = new Set();
   for (const [card, service, label, sub] of cases) {
@@ -654,7 +656,7 @@ test('buildMarkdownCard: head line, fact bullets and list rows', () => {
     { service: 'gitlab', kind: 'Merge requests' }
   );
   assertValidCard(card);
-  assert.equal(headerLabel(card), 'GitLab \u00b7 Merge requests');
+  assert.equal(headerLabel(card), 'Merge requests');
   assert.equal(mainTitle(card), 'Open merge requests (2)');
   const rows = bodyItems(card).filter((i) => i.type === 'TextBlock').map((i) => i.text);
   // Status emojis and inline links stay.
@@ -804,7 +806,7 @@ test('GitLab cards carry a state icon from the GitLab icon set next to the logo;
     assert.equal(glyph.width, '16px');
     glyphs.set(alt, glyph.url);
     assert.equal(headerIcon(card).altText, 'GitLab', 'the brand logo stays first');
-    assert.equal(headerLabel(card), 'GitLab \u00b7 Merge request', 'the readable label stays');
+    assert.equal(headerLabel(card), 'Merge request', 'the readable label stays');
   }
   assert.equal(new Set(glyphs.values()).size, 3, 'open, merged and closed look different');
 
@@ -1042,4 +1044,18 @@ test('the /oncall card shows each queue with its responders\' pictures, and Off-
   assert.ok(json.includes('On-Call Responders'));
   assert.ok(json.includes(photo), 'the picture of the responder');
   assert.ok(json.includes('Carol Example') && json.includes('Off-duty'));
+});
+
+test('long fact values are stacked under their label, short ones stay in the FactSet', async () => {
+  const { isLongFactValue } = await import('../src/cards.mjs');
+  assert.equal(isLongFactValue('feature/example'), false);
+  assert.equal(isLongFactValue('averyveryverylongunbrokentokenwithoutspaces'), true);
+  assert.equal(isLongFactValue('x '.repeat(40)), true);
+  assert.equal(isLongFactValue('[short](https://example.com/a/very/long/link/target/that/is/not/shown)'), false);
+  const card = buildJobCard({ id: 5, name: 'build', status: 'failed', project: 'group/project', ref: 'feature/averyveryverylongbranchnamewithoutbreaks', stage: 'test' });
+  assertValidCard(card);
+  const f = facts(card);
+  assert.equal(f.Stage, 'test');
+  assert.equal(f.Ref, 'feature/averyveryverylongbranchnamewithoutbreaks');
+  assert.ok(items(card).some((i) => i.type === 'Container' && i.items?.[0]?.text === 'Ref'), 'the long ref is a stacked fact');
 });

@@ -54,6 +54,43 @@ function factSet(facts) {
 }
 
 /**
+ * Whether a fact's value is too long for the value column on a phone: long text, or an unbroken token (a branch,
+ * a host name, an address) that cannot wrap and would widen the whole fact table. A link counts by its label.
+ */
+export function isLongFactValue(value) {
+  const shown = str(value).replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`]/g, '');
+  return shown.length > 64 || /\S{24,}/.test(shown);
+}
+
+/** A fact on two lines, the bold label over its value at full width (see isLongFactValue). */
+function stackedFact(title, value) {
+  return {
+    type: 'Container',
+    spacing: 'Small',
+    items: [textBlock(title, { weight: 'Bolder', spacing: 'None' }), textBlock(value, { spacing: 'None' })],
+  };
+}
+
+/** Facts without pictures: FactSet runs, with a long value stacked under its label between them. */
+function factSets(facts) {
+  const blocks = [];
+  let run = [];
+  const flush = () => {
+    const set = factSet(run);
+    if (set) blocks.push(set);
+    run = [];
+  };
+  for (const fact of facts) {
+    if (str(fact?.[0]) && isLongFactValue(fact?.[1])) {
+      flush();
+      blocks.push(stackedFact(str(fact[0]), str(fact[1])));
+    } else run.push(fact);
+  }
+  flush();
+  return blocks;
+}
+
+/**
  * A fact naming people. With no usable profile picture it is the plain
  * `[title, text]` fact, byte for byte; otherwise it carries the people so
  * `factBlocks` can render a picture row. `avatars` maps a name to a data URI.
@@ -90,7 +127,7 @@ function logoFact(title, value, service) {
 const LABEL_PX_PER_CHAR = 9.5;
 const LABEL_PX_PAD = 16;
 const LABEL_PX_MIN = 112;
-const LABEL_PX_MAX = 168;
+const LABEL_PX_MAX = 128;
 
 function labelWidth(labels) {
   const longest = Math.max(0, ...labels.map((label) => label.length));
@@ -114,15 +151,23 @@ function factLabelColumn(title, width) {
 function factRow(title, value, width, logo = null, badge = null) {
   const columns = [factLabelColumn(title, width)];
   if (badge) {
+    // The pill and its text flow (Layout.Flow): side by side when there is room, the text under the pill on a
+    // phone, instead of a squeezed column beside it.
     columns.push({
       type: 'Column',
-      width: 'auto',
+      width: 'stretch',
       verticalContentAlignment: 'Center',
-      items: [pillImage(badge)],
+      items: [
+        value
+          ? {
+              type: 'Container',
+              layouts: [{ type: 'Layout.Flow', horizontalItemsAlignment: 'Left', verticalItemsAlignment: 'Center', columnSpacing: 'Small', rowSpacing: 'Small' }],
+              items: [pillImage(badge), textBlock(value, { spacing: 'None' })],
+            }
+          : pillImage(badge),
+      ],
     });
-    if (value) {
-      columns.push({ type: 'Column', width: 'stretch', verticalContentAlignment: 'Center', items: [textBlock(value)] });
-    }
+    if (value) columns[0].verticalContentAlignment = 'Top';
     return { type: 'ColumnSet', spacing: 'Small', columns };
   }
   if (logo) {
@@ -141,7 +186,7 @@ function factRow(title, value, width, logo = null, badge = null) {
  * one label width. The profile pictures of one card share a size budget.
  */
 function factBlocks(facts) {
-  if (!facts.some((f) => f?.[2]?.people || f?.[2]?.logo || f?.[2]?.badge)) return [factSet(facts)];
+  if (!facts.some((f) => f?.[2]?.people || f?.[2]?.logo || f?.[2]?.badge)) return factSets(facts);
   const shown = facts.filter((f) => str(f[0]) && str(f[1]));
   const width = labelWidth(shown.map((f) => str(f[0])));
   const avatarPlan = planCardAvatars(shown.flatMap((fact) =>
@@ -150,11 +195,12 @@ function factBlocks(facts) {
   return shown.map((fact) => {
     const extra = fact[2];
     const built = extra?.people
-      ? userRow(str(fact[0]), extra.people, { headline: extra.headline, pill: extra.pill, compact: extra.compact, avatarPlan, labelWidth: width })
+      ? userRow(str(fact[0]), extra.people, { headline: extra.headline, pill: extra.pill, compact: extra.compact, stack: extra.stack, avatarPlan, labelWidth: width })
       : null;
     if (built) {
       return built.row;
     }
+    if (!extra?.badge && !extra?.logo && isLongFactValue(fact[1])) return stackedFact(str(fact[0]), str(fact[1]));
     return extra?.badge
       ? factRow(str(fact[0]), str(extra.trail), width, null, extra.badge)
       : factRow(str(fact[0]), str(fact[1]), width, extra?.logo ? extra : null);
@@ -232,7 +278,8 @@ function referenceColumn(ref) {
     width: 'auto',
     verticalContentAlignment: 'Center',
     items: [
-      textBlock(mdLink(text, ref.url), { size: 'Large', weight: 'Bolder', horizontalAlignment: 'Right', spacing: 'None' }),
+      // Short references ("!1234", "EX-12") stay large; a long key would squeeze the header label on a phone.
+      textBlock(mdLink(text, ref.url), { size: text.length <= 8 ? 'Large' : text.length <= 14 ? 'Medium' : 'Default', weight: 'Bolder', horizontalAlignment: 'Right', spacing: 'None' }),
     ],
   };
 }
@@ -278,7 +325,8 @@ function header(service, kind, glyph = null, ref = null, stats = null, extraColu
         type: 'Column',
         width: 'stretch',
         verticalContentAlignment: 'Center',
-        items: [headerLabel(kind ? `${name} · ${kind}` : name, stats)],
+        // A logo already names the service: the label only says what it is, so it fits a phone on one line.
+        items: [headerLabel(kind ? (emojiBrand ? `${name} · ${kind}` : kind) : name, stats)],
       },
       ...extraColumns,
       ...(referenceColumn(ref) ? [referenceColumn(ref)] : []),
@@ -731,7 +779,7 @@ export function buildJobCard(job) {
       ['Stage', job.stage],
       ['Ref', job.ref],
       ['Duration', job.duration],
-      ['Failure reason', job.status === 'failed' ? job.failureReason : ''],
+      ['Reason', job.status === 'failed' ? job.failureReason : ''],
       pipelineFact(job.pipeline),
       ['Merge request', mrReference(job.mr)],
     ].filter(Boolean),
@@ -967,7 +1015,14 @@ export function buildOnCallHandoverCard(change, { avatars = {}, timeZone = 'Euro
   const before = (change.before || []).map((p) => str(p.name)).filter(Boolean);
   const label = str(change.schedule?.label) || 'On-call';
   const title = now.length ? `📟 ${now.join(' & ')} ${now.length > 1 ? 'are' : 'is'} now on call` : '📴 Nobody is on call';
-  const people = (title, names) => (names.length ? personFact(title, names.join(', '), names, avatars, '', null, names.length > 1) : [title, 'Nobody']);
+  // Names always next to their pictures (never pictures only).
+  // One person per line: on-call names are long, and a flow of several people squeezes them on a phone.
+  const people = (title, names) => {
+    if (!names.length) return [title, 'Nobody'];
+    const fact = personFact(title, names.join(', '), names, avatars, '', null, false);
+    if (fact[2]) fact[2].stack = true;
+    return fact;
+  };
   return assembleCard({
     service: 'opsgenie',
     kind: `On-call · ${label}`,
@@ -977,7 +1032,7 @@ export function buildOnCallHandoverCard(change, { avatars = {}, timeZone = 'Euro
     subtitle: `Handover on the ${label} rotation`,
     facts: [
       people('On call', now),
-      people('Handed over by', before),
+      people('Before', before),
       ['Until', cardTime(change.until, timeZone)],
       change.next ? ['Next', `${str(change.next.name)} · ${cardTime(change.next.start, timeZone)}`] : null,
     ].filter(Boolean),
@@ -997,7 +1052,7 @@ export function buildConfluencePageCard(page) {
     titleUrl: page.url,
     facts: [
       ['Space', space],
-      ['Last edited by', page.author],
+      ['Edited by', page.author],
     ],
     fallbackText: page.fallbackText,
   });
@@ -1307,10 +1362,7 @@ function markdownBodyItems(lines, from) {
       }
       const facts = run.map((b) => FACT_RE.exec(b.body));
       if (facts.every(Boolean)) {
-        const set = factSet(
-          facts.map((m) => [`${m[1] ? `${m[1]} ` : ''}${m[2]}`, cardText(m[3]).replace(/\*\*/g, '')])
-        );
-        if (set) items.push(set);
+        items.push(...factSets(facts.map((m) => [`${m[1] ? `${m[1]} ` : ''}${m[2]}`, cardText(m[3]).replace(/\*\*/g, '')])));
         bullets += run.length;
         i = j;
         continue;

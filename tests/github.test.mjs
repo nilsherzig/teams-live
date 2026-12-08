@@ -94,7 +94,7 @@ test('/mrs lists pull requests as GitHub ones', async () => {
   assert.match(messageMarkdown(message), /🐙 \[example-org\/docs#7\]/);
   const card = JSON.stringify(message.card);
   assert.ok(card.includes(GITHUB_ICONS_SMALL['pull-request-open']));
-  assert.ok(card.includes('GitHub · example-org/docs'));
+  assert.ok(card.includes('example-org/docs'));
   assert.doesNotMatch(card, /!7\b/);
 });
 

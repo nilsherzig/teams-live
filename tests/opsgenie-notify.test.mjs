@@ -149,7 +149,7 @@ test('cards: the alert notice and the handover card', () => {
   assert.match(json1, /"type":"ActionSet"/);
   assert.match(json1, /🔴 Open, not acknowledged yet/);
   assert.equal(card.actions, undefined);
-  assert.match(JSON.stringify(card), /OpsGenie · Alert · On-Call/);
+  assert.match(JSON.stringify(card), /Alert · On-Call/);
   const closed = buildOpsGenieNoticeCard({ ...alert('a1'), status: 'closed', report: { closedBy: 'jane.doe@example.test' } });
   assert.match(JSON.stringify(closed), /🟢 Closed by Jane Doe/);
   assert.match(JSON.stringify(closed), /"text":"CLOSED"[^}]*"color":"Good"/);
@@ -160,6 +160,19 @@ test('cards: the alert notice and the handover card', () => {
   );
   const json = JSON.stringify(h);
   assert.match(json, /John Roe is now on call/);
-  assert.match(json, /Handed over by/);
+  assert.match(json, /"title":"Before","value":"Jane Doe"/);
   assert.match(json, /Tue 15 Dec, 08:00/);
+});
+
+test('cards: the handover card lists several people one per line, each next to their picture', () => {
+  const pic = 'data:image/png;base64,iVBORw0KGgo=';
+  const h = buildOnCallHandoverCard(
+    { schedule: { label: 'CKS On-Call' }, now: [{ name: 'John Roe' }, { name: 'Jane Doe' }], before: [], until: '2026-12-15T07:00:00Z' },
+    { avatars: { 'John Roe': pic, 'Jane Doe': pic } }
+  );
+  const row = h.body[0].items.find((i) => i.type === 'ColumnSet' && i.columns[0].items[0].text === 'On call');
+  const value = row.columns[1].items;
+  assert.equal(value.length, 2, 'one line per person, no flow container');
+  assert.deepEqual(value.map((chip) => chip.columns.at(-1).items[0].text), ['John Roe', 'Jane Doe']);
+  assert.ok(value.every((chip) => chip.columns.some((c) => c.items[0].type === 'Image')));
 });

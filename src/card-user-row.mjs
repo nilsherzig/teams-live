@@ -138,7 +138,7 @@ export function personChip({ name, avatar, viaBot = false, profile = null }, { l
 export function personChipItems({ name, avatar }, { textStyle = {}, trail = '' } = {}) {
   const items = [];
   if (avatar) items.push({ type: 'Image', url: avatar, altText: name, style: 'Person', width: `${AVATAR_PX}px`, height: `${AVATAR_PX}px` });
-  items.push({ type: 'TextBlock', text: trail ? `${name} ${trail}` : name, wrap: false, ...textStyle });
+  items.push({ type: 'TextBlock', text: trail ? `${name} ${trail}` : name, wrap: true, ...textStyle });
   return items;
 }
 
@@ -216,6 +216,7 @@ export function planCardAvatars(people, budget = MAX_AVATAR_CHARS_PER_CARD) {
  * @param {string} [opts.headline]  a short lead such as "👍 By" or "🔀 Enabled by", written in front of the first name (same wrapping text, no line of its own)
  * @param {{url: string, alt?: string, width: number, height: number}} [opts.pill]  a status pill image, the first item of the flowing value
  * @param {boolean} [opts.compact]  show only pictures, with initials inside generated placeholders
+ * @param {boolean} [opts.stack]  one person per line instead of a flow (long names, no pill)
  * @param {number} [opts.charBudget]  remaining picture budget for this card
  * @param {string} [opts.labelWidth]  fixed label column width, so the label lines up with the other fact rows
  * @returns {{row: object, usedChars: number}|null}
@@ -231,7 +232,7 @@ export function planCardAvatars(people, budget = MAX_AVATAR_CHARS_PER_CARD) {
  * compact line, the lead being part of the name's own text ("👍 By Alice Example").
  * There is no fixed text column beside the names: it would eat the width they need.
  */
-export function userRow(label, people, { headline = '', pill = null, compact = false, charBudget = MAX_AVATAR_CHARS_PER_CARD, labelWidth = 'auto', avatarPlan = null } = {}) {
+export function userRow(label, people, { headline = '', pill = null, compact = false, stack = false, charBudget = MAX_AVATAR_CHARS_PER_CARD, labelWidth = 'auto', avatarPlan = null } = {}) {
   const validPeople = (people || []).filter((person) => text(person?.name));
   const selectAvatar = avatarPlan || planCardAvatars(validPeople.map((person) => ({ ...person, compact })), charBudget);
   const entries = validPeople.map((person) => ({ name: text(person.name), avatar: selectAvatar(person.name), viaBot: person.viaBot === true, profile: person.profile || null }));
@@ -241,7 +242,10 @@ export function userRow(label, people, { headline = '', pill = null, compact = f
   const hasPill = usablePill(pill);
   const labelColumn = textColumn(text(label), { weight: 'Bolder' }, labelWidth);
   let valueItems;
-  if (hasPill || entries.length > 1) {
+  if (stack && !hasPill && !compact && entries.length > 1) {
+    // One `<picture> <name>` line per person, each name wrapping in its own stretch column.
+    valueItems = entries.map((entry, index) => ({ ...personChip(entry, { lead: index === 0 ? lead : '', stretch: true }), spacing: index === 0 ? 'None' : 'Small' }));
+  } else if (hasPill || entries.length > 1) {
     // Pill and people flow left to right and wrap only when the card is too
     // narrow (Layout.Flow, Adaptive Cards 1.5: Teams honours it; an older
     // renderer ignores it and stacks the same items, which is still readable).
