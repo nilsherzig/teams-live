@@ -138,7 +138,7 @@ All keys are optional. Defaults are in [`src/config.mjs`](../src/config.mjs).
 | `teams.service_alerts.*` | Dampens the admin alerts about expired connector credentials (see below). Keys, in seconds: `stable_recovery_seconds` (120), `flap_window_seconds` (600), `flap_recovery_seconds` (300), `reminder_seconds` (43200), and `flap_transitions` (4). |
 | `gitlab.approve.*` | Approve button of merge request cards: capability link (off). `gitlab.approve.merge_enabled` (off) separately enables the Merge button. The Rebase button is on with the flow (`gitlab.approve.rebase_enabled = false` turns it off). See [Approving from a card](#approving-from-a-card). |
 | `teams.troll_user` | User MRI whose `/exec` gets a joke reply instead of the fake shell output. |
-| `browser_daemon.url`, `.profile`, `.secret_file` | browser-daemon used to sign in to Teams again. |
+| `browser_daemon.url`, `.profile`, `.secret_file` | browser-daemon used to sign in to Teams again, and for link previews of pages without Open Graph tags (their rendered title and a small screenshot). |
 | `gitlab.host`, `.group`, `.token_file` | GitLab instance, group for `/mrs`, primary API token. |
 | `github.token_file`, `.orgs`, `.repos`, `.users` | GitHub pull requests listed with the merge requests, see [below](#github-pull-requests). |
 | `gitlab.fallback_token_files` | Ordered list of additional token files. Requests use credentials in order and try the next only after a 404. Approval pages identify the account selected for the merge request and pin the action to that account. Each token is checked and rotated independently; rotated fallback tokens are kept in the service state directory until their configured secrets are updated. |
@@ -496,10 +496,12 @@ With `teams.rich_messages` on and the approval flow enabled, an open merge
 request card gets an "👍 Approve" button. The button opens a confirmation page;
 it never approves by itself.
 
-Approval requires GitLab OAuth. The person confirming signs in and approves
-with their own GitLab account; GitLab checks that account's permissions. Without
-OAuth, approval buttons fail closed. Merge, rebase and reopen still use the
-service's configured GitLab account, and a 👍 reaction uses that account too.
+Approval and rebase require GitLab OAuth. The person confirming signs in and
+approves or rebases with their own GitLab account; GitLab checks that account's
+permissions (for a rebase: push access to the source branch). Without OAuth,
+approval buttons fail closed and no Rebase button is shown. Merge and reopen
+still use the service's configured GitLab account, and a 👍 reaction uses that
+account too.
 The link is a capability, so do not forward it to someone who should not be
 able to open its confirmation page.
 
@@ -581,9 +583,10 @@ authentication layer. The proxy may keep the path prefix or strip it.
 The buttons of an open merge request card are, in this order, **🔁 Rebase**, **👍 Approve** and **🔀 Merge**.
 
 - Rebase is shown only while the merge request is behind its target branch and has no merge conflicts (a rebase
-  cannot fix those). It opens a confirmation page like the others; confirming sends one rebase request to GitLab
-  (never repeated) and reads the result back: rebased, failed with GitLab's reason, or still running. Unlike an
-  approval it is not pinned to a head commit, since a rebase changes it.
+  cannot fix those), and only with GitLab sign-in configured. It opens a confirmation page like the others;
+  confirming sends one rebase request to GitLab with the signed-in user's own token (never repeated, never with
+  the configured account) and reads the result back with the same token: rebased, failed with GitLab's reason,
+  or still running. Unlike an approval it is not pinned to a head commit, since a rebase changes it.
 - Merge is shown only while GitLab reports the merge request as `mergeable` (approvals, pipeline, conflicts and
   discussions all in order), so it never offers a merge that can only fail. The page still checks again when it
   is opened.
@@ -600,17 +603,17 @@ The buttons of an open merge request card are, in this order, **🔁 Rebase**, *
 - The page uses the same pictures as the cards: GitLab icons for the state, the pipeline and auto-merge, the
   repository icon, and pictures for the author and the approvers (the Teams photo when known, else initials). They
   are embedded; the page's CSP allows `img-src data:` and nothing else.
-- Merge, rebase and reopen leave a comment on the merge request. It names the
+- Merge and reopen leave a comment on the merge request. It names the
   signed-in GitLab user; only when nobody signed in does it carry the address
-  the request came from and where it is. GitLab records an approval directly
-  under the approving user's account.
+  the request came from and where it is. GitLab records an approval and a
+  rebase directly under the user's own account, so those leave no comment.
 
 #### Sign in with GitLab
 
 With `gitlab.approve.oauth` set, the page sends the visitor through GitLab's
 OAuth sign-in (scope `api`, authorization code with PKCE; the page never sees
 a password). The access token stays in the short-lived server-side session and
-is used for that person's approvals. The signed-in user is bound to the form,
+is used for that person's approvals and rebases. The signed-in user is bound to the form,
 may be limited with `allowed_users`, cannot approve their own merge request,
 and is recorded by GitLab as the approver. A remembered identity alone cannot
 approve: opening a new approval session may require GitLab authorization again.

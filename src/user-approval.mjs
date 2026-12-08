@@ -81,7 +81,46 @@ export async function userMergeWrite(host, record, session) {
   return request(host, session.accessToken, path, { method: 'PUT', body: { sha: record.sha } });
 }
 
-/** Reads the merge request back with the visitor's token (after a merge whose answer was unclear). */
-export async function userMrRead(host, record, session) {
-  return request(host, session.accessToken, `projects/${encodeURIComponent(record.project)}/merge_requests/${encodeURIComponent(record.iid)}`);
+/**
+ * Reads the merge request back with the visitor's token (after a merge or rebase whose answer was unclear).
+ * `rebase` adds what a rebase is judged by: whether one is running and how far the branch is behind.
+ */
+export async function userMrRead(host, record, session, { rebase = false } = {}) {
+  const query = rebase ? '?include_diverged_commits_count=true&include_rebase_in_progress=true' : '';
+  return request(host, session.accessToken, `projects/${encodeURIComponent(record.project)}/merge_requests/${encodeURIComponent(record.iid)}${query}`);
+}
+
+/**
+ * Whether the visitor may ask GitLab to rebase the merge request right now: `ready`, `already` (up to date, or
+ * GitLab is rebasing it) or `blocked` with a reason. Only an open merge request behind its target branch and
+ * without conflicts is offered; GitLab checks the visitor's push permission again on the PUT. `invalidate`
+ * tells the caller that the rebase link has nothing left to do.
+ */
+export async function userRebasePreflight(host, record, session) {
+  if (!session?.accessToken || !session?.user?.id) return { status: 'blocked', reason: 'Sign in with GitLab to rebase.' };
+  let user;
+  let mr;
+  try {
+    [user, mr] = await Promise.all([request(host, session.accessToken, 'user'), userMrRead(host, record, session, { rebase: true })]);
+  } catch {
+    return { status: 'blocked', reason: 'GitLab could not verify your identity and the merge request. Nothing was rebased. Sign in again or try later.' };
+  }
+  if (String(user.id) !== String(session.user.id)) return { status: 'blocked', reason: 'The signed-in GitLab account changed. Sign in again.' };
+  if (mr?.state !== 'opened') {
+    return { status: 'blocked', mr, user, invalidate: true, reason: `This merge request is ${mr?.state === 'merged' ? 'merged' : 'no longer open'}. Nothing to rebase.` };
+  }
+  if (mr.rebase_in_progress === true) return { status: 'already', mr, user, rebasing: true };
+  const status = mr.detailed_merge_status;
+  if (mr.has_conflicts === true || status === 'conflict') {
+    return { status: 'blocked', mr, user, reason: 'The merge request has merge conflicts. A rebase cannot fix them: resolve them in GitLab. Nothing was rebased.' };
+  }
+  const behind = status === 'need_rebase' || mr.should_be_rebased === true || (typeof mr.diverged_commits_count === 'number' && mr.diverged_commits_count > 0);
+  if (!behind) return { status: 'already', mr, user, invalidate: true, tokenIndex: 'oauth' };
+  return { status: 'ready', mr, user, tokenIndex: 'oauth' };
+}
+
+/** Sends exactly one rebase request with the visitor's token. Never retried, never another credential. */
+export async function userRebaseWrite(host, record, session) {
+  const path = `projects/${encodeURIComponent(record.project)}/merge_requests/${encodeURIComponent(record.iid)}/rebase`;
+  return request(host, session.accessToken, path, { method: 'PUT' });
 }

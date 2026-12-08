@@ -52,7 +52,7 @@
 // read back, and the link is used up only when that read confirms it.
 
 import { buildApprovalNote } from './approval-note.mjs';
-import { userApprovalPreflight, userApprovalWrite, userMergePreflight, userMergeWrite, userMrRead } from './user-approval.mjs';
+import { userApprovalPreflight, userApprovalWrite, userMergePreflight, userMergeWrite, userMrRead, userRebasePreflight, userRebaseWrite } from './user-approval.mjs';
 import { BATCH_APPROVAL_SCRIPT } from './batch-approval-page.mjs';
 import { teamsMessageLink } from './message-links.mjs';
 import { formatPlace } from './geoip.mjs';
@@ -765,7 +765,8 @@ export class ApproveServer {
   linkFor({ project, iid, sha, action = 'approve' }) {
     // No merge link is minted (so no button is shown) while merging is switched off.
     if (action === 'merge' && !this.mergeEnabled) return null;
-    if (action === 'rebase' && !this.rebaseEnabled) return null;
+    // A rebase is made as the signed-in visitor: without GitLab sign-in there is no button.
+    if (action === 'rebase' && (!this.rebaseEnabled || !this.oauth)) return null;
     try {
       // A previous bot approval must not suppress another person's approval.
       if (action === 'approve' && this.oauth) this.store.forgetApproved(project, iid, sha);
@@ -1127,11 +1128,8 @@ export class ApproveServer {
    */
   async evaluate(record) {
     if (record.action === 'reopen') return this.evaluateReopen(record);
-    if (record.action === 'rebase') {
-      // A link minted while rebasing was on stops working when it is switched off.
-      if (!this.rebaseEnabled) return { status: 'blocked', reason: 'Rebasing from cards is turned off. Nothing was rebased.' };
-      return this.evaluateRebase(record);
-    }
+    // A rebase is made with the visitor's own GitLab account: see evaluateRebase, which needs the session.
+    if (record.action === 'rebase') return { status: 'blocked', reason: 'Sign in with GitLab to rebase. Nothing was rebased.' };
     if (record.action === 'merge') {
       // A link minted while merging was on stops working when it is switched off.
       if (!this.mergeEnabled) return { status: 'blocked', reason: 'Merging from cards is turned off. Nothing was merged.' };
@@ -1278,37 +1276,19 @@ export class ApproveServer {
   }
 
   /**
-   * Rebase: only an open merge request that is behind its target branch and has no conflicts. `ready`,
-   * `already` (it is up to date, or GitLab is rebasing it right now) or `blocked`. GitLab decides again on
-   * the PUT; this read only keeps the page from offering what cannot work.
+   * Rebase, as the signed-in visitor (their OAuth token, never a configured account): only an open merge request
+   * that is behind its target branch and has no conflicts. `ready`, `already` (it is up to date, or GitLab is
+   * rebasing it right now) or `blocked`. GitLab decides again on the PUT, with the visitor's own permissions;
+   * this read only keeps the page from offering what cannot work.
    */
-  async evaluateRebase(record) {
+  async evaluateRebase(record, session) {
+    // A link minted while rebasing was on stops working when it is switched off.
+    if (!this.rebaseEnabled) return { status: 'blocked', reason: 'Rebasing from cards is turned off. Nothing was rebased.' };
     if (record.status === 'used') return { status: 'used' };
     if (record.status === 'stale') return { status: 'blocked', reason: 'This link is no longer valid because the merge request changed. Use the button on the current Teams card.' };
-    let mr;
-    let tokenIndex;
-    let located = null;
-    try {
-      ({ mr, tokenIndex, user: located } = await this.readMr(record));
-    } catch {
-      return { status: 'blocked', reason: 'GitLab could not be reached to read the merge request. Nothing was rebased. Try again later.' };
-    }
-    if (mr?.state !== 'opened') {
-      this.store.invalidate(record.project, record.iid, 'rebase');
-      return { status: 'blocked', mr, reason: `This merge request is ${mr?.state === 'merged' ? 'merged' : 'no longer open'}. Nothing to rebase.` };
-    }
-    if (mr.rebase_in_progress === true) return { status: 'already', mr, rebasing: true };
-    const status = mr.detailed_merge_status;
-    if (mr.has_conflicts === true || status === 'conflict') {
-      return { status: 'blocked', mr, reason: 'The merge request has merge conflicts. A rebase cannot fix them: resolve them in GitLab. Nothing was rebased.' };
-    }
-    const behind = status === 'need_rebase' || mr.should_be_rebased === true || (typeof mr.diverged_commits_count === 'number' && mr.diverged_commits_count > 0);
-    if (!behind) {
-      this.store.invalidate(record.project, record.iid, 'rebase');
-      return { status: 'already', mr, tokenIndex };
-    }
-    const user = await this.actingUser(tokenIndex, located);
-    return { status: 'ready', mr, user, tokenIndex };
+    const result = await userRebasePreflight(this.gitlabHost, record, session);
+    if (result.invalidate) this.store.invalidate(record.project, record.iid, 'rebase');
+    return result;
   }
 
   /** The account behind the credential that will act, or null when it cannot be told (never another credential's). */
@@ -1329,7 +1309,7 @@ export class ApproveServer {
         record.action === 'reopen'
           ? `<p class="callout">The merge request is reopened with the configured GitLab account <code>${who}</code>, not as you personally.${this.anyone('reopen')}</p>`
           : record.action === 'rebase'
-            ? `<p class="callout">The rebase is made with the configured GitLab account <code>${who}</code>, not as you personally.${this.anyone('rebase')}</p>`
+            ? `<p class="callout">The rebase is made as your GitLab account <code>${who}</code>.</p>`
           : record.action === 'merge'
             ? `<p class="callout">The merge is made with the configured GitLab account <code>${who}</code>, not as you personally.${this.anyone('merge')} GitLab's own rules (approvals, pipeline, protected branch) still apply and are not bypassed.</p>`
             : `<p class="callout">The approval is made as GitLab user <code>${who}</code>.</p>`,
@@ -3017,10 +2997,17 @@ export class ApproveServer {
 
   async showConfirmation(res, session) {
     const { sid, record } = session;
-    if (kindOf(record) === 'approve' && !this.oauth) return this.send(res, 503, this.page('Sign-in unavailable', '<p>GitLab sign-in is required to approve.</p>', { tone: 'warn' }));
-    if (kindOf(record) === 'approve' && !session.accessToken) return this.signInPage(res);
+    // Approve and rebase act as the visitor's own GitLab account, so both need the sign-in.
+    const personal = kindOf(record) === 'approve' || kindOf(record) === 'rebase';
+    if (personal && !this.oauth) return this.send(res, 503, this.page('Sign-in unavailable', `<p>GitLab sign-in is required to ${kindOf(record)}.</p>`, { tone: 'warn' }));
+    if (personal && !session.accessToken) return this.signInPage(res);
     if (this.oauth && !session.user) return this.signInPage(res);
-    const result = kindOf(record) === 'approve' ? await userApprovalPreflight(this.gitlabHost, record, session) : await this.evaluateCached(record);
+    const result =
+      kindOf(record) === 'approve'
+        ? await userApprovalPreflight(this.gitlabHost, record, session)
+        : kindOf(record) === 'rebase'
+          ? await this.evaluateRebase(record, session)
+          : await this.evaluateCached(record);
     // Do not read or reveal bot-visible MR details when the visitor cannot see it.
     if (result.mr) await this.refreshApprovals(record);
     await this.warmAvatars(result.mr, this.lastApprovals.get(record.id));
@@ -3095,7 +3082,7 @@ export class ApproveServer {
       this.send(res, 403, this.page('Not allowed', `<p>The request did not come from the confirmation page. ${nothing}</p>`, { tone: 'warn', kind }));
       return;
     }
-    if ((kind === 'approve' && (!this.oauth || !session.accessToken)) || (this.oauth && !session.user)) {
+    if (((kind === 'approve' || kind === 'rebase') && (!this.oauth || !session.accessToken)) || (this.oauth && !session.user)) {
       this.send(res, 401, this.page('Sign in required', `<p>Sign in with GitLab first. ${nothing}</p>`, { tone: 'warn', kind }));
       return;
     }
@@ -3130,7 +3117,12 @@ export class ApproveServer {
       this.readCache.delete(record.id);
       const current = this.store.byId(record.id);
       if (!current) return { code: 410, title: 'Link expired', body: `<p>This link expired. ${nothing}</p>` };
-      const result = kind === 'approve' ? await userApprovalPreflight(this.gitlabHost, current, session) : await this.evaluate(current);
+      const result =
+        kind === 'approve'
+          ? await userApprovalPreflight(this.gitlabHost, current, session)
+          : kind === 'rebase'
+            ? await this.evaluateRebase(current, session)
+            : await this.evaluate(current);
       if (result.status === 'used') return this.usedPage(current);
       if (result.status === 'blocked') {
         return { code: 409, title: COPY[kind].blocked, body: `${this.summary(current, result.mr, result.user)}<p>${escapeHtml(result.reason)}</p>` };
@@ -3155,7 +3147,7 @@ export class ApproveServer {
       // Who asked, for the comment the action leaves on the merge request.
       result.ctx = { ip: this.clientIp(req), signedIn: session.user };
       if (kind === 'reopen') return this.sendReopen(current, result);
-      if (kind === 'rebase') return this.sendRebase(current, result);
+      if (kind === 'rebase') return this.sendRebase(current, result, session);
       return kind === 'merge' ? this.sendMerge(current, result) : this.sendUserApproval(current, result, session);
     });
     // After a rebase: offer the approval of the new head right on the result page.
@@ -3201,59 +3193,61 @@ export class ApproveServer {
   }
 
   /**
-   * Rebases the merge request: ONE request, never resent. GitLab answers at once and rebases in the
-   * background, so the result is read back (`rebase_in_progress`, `merge_error`) a few times, spaced out.
-   * The link is used up as soon as GitLab accepted the request.
+   * Rebases the merge request as the signed-in visitor: ONE request with their OAuth token, never resent and
+   * never sent with another credential. GitLab answers at once and rebases in the background, so the result is
+   * read back (`rebase_in_progress`, `merge_error`) a few times, spaced out, with the same token. The link is
+   * used up as soon as GitLab accepted the request.
    */
-  async sendRebase(record, result) {
+  async sendRebase(record, result, session) {
     const summary = this.summary(record, result.mr, result.user);
     try {
-      await this.gitlab.rebaseMr(record.project, record.iid, this.asActor(result));
+      await userRebaseWrite(this.gitlabHost, record, session);
     } catch (err) {
-      if (err?.identityMismatch) return this.identityChanged(summary, 'rebased');
-      const status = gitlabStatus(err);
+      const status = typeof err?.status === 'number' ? err.status : null;
       log(`Rebase of ${record.project}!${record.iid} failed${status ? ` (HTTP ${status})` : ' (no response)'}`);
-      if (status === 401 || status === 403) {
-        return { code: 403, title: 'Rebase refused', body: `${summary}<p>GitLab refused the request (the configured account may not be allowed to rebase this merge request). Nothing was rebased.</p>` };
+      if (status === 401) {
+        return { code: 403, title: 'Rebase refused', body: `${summary}<p>GitLab did not accept your sign-in any more. Sign in again. Nothing was rebased.</p>` };
+      }
+      if (status === 403) {
+        return { code: 403, title: 'Rebase refused', body: `${summary}<p>GitLab refused the request: your account may not be allowed to push to the source branch. Nothing was rebased.</p>` };
       }
       if (status === 404) return { code: 404, title: 'Rebase failed', body: `${summary}<p>GitLab could not find the merge request. Nothing was rebased.</p>` };
       if (status !== null && status < 500) {
         return { code: 409, title: 'Rebase failed', body: `${summary}<p>GitLab rejected the request (HTTP ${status}), for example because a rebase is already running or the merge request changed. Nothing was rebased. Reload the page to review it again.</p>` };
       }
       // No answer, or a server error: the request may have landed. Look before saying anything.
-      const state = await this.readRebase(record, result);
-      if (state?.rebase_in_progress === true) return this.rebaseStarted(record, summary, result);
+      const state = await this.readRebase(record, session);
+      if (state?.rebase_in_progress === true) return this.rebaseStarted(record, summary);
       return { code: 502, title: 'Outcome unknown', body: `${summary}<p>GitLab did not give a clear answer. The merge request may or may not be rebased: check it in GitLab before retrying.</p>` };
     }
     this.store.markRebased(record.project, record.iid);
     let state = null;
     for (let i = 0; i < this.rebasePollAttempts; i++) {
       if (i > 0) await this.sleep(this.rebasePollMs);
-      state = await this.readRebase(record, result);
+      state = await this.readRebase(record, session);
       if (state && state.rebase_in_progress !== true) break;
     }
     if (state?.merge_error) {
       return { code: 409, title: 'Rebase failed', body: `${summary}<p>GitLab could not rebase the merge request: ${escapeHtml(String(state.merge_error).slice(0, 300))}</p>` };
     }
-    if (state && state.rebase_in_progress !== true) return this.rebased(record, summary, result);
-    return this.rebaseStarted(record, summary, result);
+    if (state && state.rebase_in_progress !== true) return this.rebased(record, summary);
+    return this.rebaseStarted(record, summary);
   }
 
-  /** The merge request read back after a rebase request (null when it could not be read). */
-  async readRebase(record, result) {
-    return await this.gitlab.getMr(record.project, record.iid, this.asToken(result?.tokenIndex)).catch(() => null);
+  /** The merge request read back after a rebase request, as the visitor (null when it could not be read). */
+  async readRebase(record, session) {
+    return await userMrRead(this.gitlabHost, record, session, { rebase: true }).catch(() => null);
   }
 
-  async rebased(record, summary, result = null) {
+  // No attribution comment: GitLab records the rebased commits under the visitor's own account.
+  async rebased(record, summary) {
     this.store.markRebased(record.project, record.iid);
-    await this.noteAction(record, result, { action: 'rebased', button: 'Rebase', ...(result?.ctx || {}) });
     const refresh = await this.refresh(record);
-    return { code: 200, title: 'Rebased', body: `${summary}<p>Rebased in GitLab.</p><p class="note">${escapeHtml(refresh)}</p>` };
+    return { code: 200, title: 'Rebased', body: `${summary}<p>Rebased in GitLab as your account.</p><p class="note">${escapeHtml(refresh)}</p>` };
   }
 
-  async rebaseStarted(record, summary, result = null) {
+  async rebaseStarted(record, summary) {
     this.store.markRebased(record.project, record.iid);
-    await this.noteAction(record, result, { action: 'rebased', button: 'Rebase', ...(result?.ctx || {}) });
     const refresh = await this.refresh(record);
     return { code: 200, title: 'Rebase started', body: `${summary}<p>GitLab accepted the rebase and is still working on it. The card updates when it is done.</p><p class="note">${escapeHtml(refresh)}</p>` };
   }

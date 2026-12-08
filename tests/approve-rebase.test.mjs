@@ -4,7 +4,8 @@ import crypto from 'node:crypto';
 import { ApproveServer } from '../src/approve.mjs';
 import { MergeRequestWatcher } from '../src/watcher.mjs';
 
-// The Rebase button: its link and its confirmation flow. One PUT to GitLab, never repeated; the result is read back.
+// The Rebase button: its link and its confirmation flow. One PUT to GitLab with the signed-in visitor's own
+// OAuth token, never repeated and never with the configured account; the result is read back with the same token.
 
 const ORIGIN = 'https://approve.example.com';
 const SHA = 'a'.repeat(40);
@@ -15,7 +16,7 @@ const FORM = { 'Content-Type': 'application/x-www-form-urlencoded' };
 function makeGitlab({ mr = {}, reads = [], rebaseError = null, rebases = [], hasApproved = false } = {}) {
   const gitlab = {
     host: 'gitlab.example.com',
-    calls: { rebase: [], reads: 0, approve: [], notes: [] },
+    calls: { rebase: [], reads: 0, approve: [], notes: [], auth: [] },
     mr: { state: 'opened', sha: SHA, title: 'Example', detailed_merge_status: 'need_rebase', author: { username: 'author' }, ...mr },
     queue: [...reads],
     async getCurrentUser() {
@@ -56,13 +57,23 @@ async function withFlow(opts, fn) {
   globalThis.fetch = async (url, options = {}) => {
     const target = String(url);
     if (!target.startsWith('https://gitlab.example.com/api/v4/')) return originalFetch(url, options);
-    if (target.endsWith('/user')) return Response.json({ id: 1, username: 'owner' });
+    gitlab.calls.auth.push(options.headers?.Authorization);
+    if (target.endsWith('/user')) return Response.json({ id: opts.userId ?? 1, username: 'owner' });
+    if (target.endsWith('/rebase')) {
+      assert.equal(options.method, 'PUT');
+      try {
+        return Response.json(await gitlab.rebaseMr(PROJECT, IID, {}), { status: 202 });
+      } catch (err) {
+        const status = Number(/\((\d{3})\)/.exec(err.message)?.[1] ?? 500);
+        return Response.json({ message: err.message }, { status });
+      }
+    }
     if (target.endsWith('/approvals')) return Response.json({ approved_by: opts.hasApproved ? [{ user: { id: 1 } }] : [], user_can_approve: true });
     if (target.endsWith('/approve')) {
       await gitlab.approveMr(PROJECT, IID, JSON.parse(options.body));
       return Response.json({});
     }
-    return Response.json(gitlab.mr);
+    return Response.json(await gitlab.getMr());
   };
   try {
     const link = server.store.linkFor({ project: PROJECT, iid: IID, action: 'rebase' });
@@ -70,19 +81,20 @@ async function withFlow(opts, fn) {
     const cookie = /tl_approve=[^;]+/.exec(boot.headers.get('set-cookie') || '')?.[0];
     const stored = server.sessions.get(crypto.createHash('sha256').update(cookie.split('=')[1]).digest('hex'));
     stored.user = { id: 1, username: 'owner' };
-    stored.accessToken = 'mock-token';
+    if (opts.signedOut !== true) stored.accessToken = 'mock-token';
     const page = () => fetch(`${base}/approve/confirm`, { headers: { Cookie: cookie } });
     const confirm = async () => {
       const html = await (await page()).text();
       const csrf = /name="csrf" value="([^"]+)"/.exec(html)?.[1];
-      return fetch(`${base}/approve/confirm`, { method: 'POST', headers: { ...FORM, Origin: ORIGIN, Cookie: cookie }, body: new URLSearchParams({ csrf, user: '1', cred: '' }).toString() });
+      const cred = /name="cred" value="([^"]*)"/.exec(html)?.[1] ?? '';
+      return fetch(`${base}/approve/confirm`, { method: 'POST', headers: { ...FORM, Origin: ORIGIN, Cookie: cookie }, body: new URLSearchParams({ csrf, user: '1', cred }).toString() });
     };
     // The follow-up form of a page: its hidden fields, posted back as the browser would (with overrides).
     const follow = async (html, overrides = {}) => {
       const fields = Object.fromEntries([...html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g)].map((m) => [m[1], m[2]]));
       return fetch(`${base}/approve/confirm`, { method: 'POST', headers: { ...FORM, Origin: ORIGIN, Cookie: cookie }, body: new URLSearchParams({ ...fields, ...overrides }).toString() });
     };
-    await fn({ gitlab, server, page, confirm, follow, record: link.record });
+    await fn({ gitlab, server, page, confirm, follow, record: link.record, cookie, base });
   } finally {
     globalThis.fetch = originalFetch;
     await server.stop();
@@ -100,6 +112,42 @@ test('the page offers the rebase and one confirmed request rebases once, reading
     assert.match(await res.text(), /Rebased in GitLab/);
     assert.equal(gitlab.calls.rebase.length, 1, 'one PUT');
     assert.equal(server.store.byId(record.id).status, 'used');
+  });
+});
+
+test('the rebase is made with the visitor\'s own token and names their account, never the configured one', async () => {
+  await withFlow({ reads: [{ rebase_in_progress: false, detailed_merge_status: 'not_approved' }] }, async ({ gitlab, page, confirm }) => {
+    const html = await (await page()).text();
+    assert.match(html, /The rebase is made as your GitLab account <code>owner<\/code>/);
+    assert.doesNotMatch(html, /configured GitLab account/);
+    assert.match(html, /name="cred" value="oauth"/);
+    gitlab.calls.auth.length = 0;
+    const res = await confirm();
+    assert.match(await res.text(), /Rebased in GitLab as your account/);
+    assert.ok(gitlab.calls.auth.length > 0);
+    assert.ok(gitlab.calls.auth.every((h) => h === 'Bearer mock-token'), 'every GitLab call uses the visitor\'s token');
+  });
+});
+
+test('a rebase needs the GitLab sign-in: no link without OAuth, and a session without a token is sent to sign in', async () => {
+  const noOauth = new ApproveServer({ gitlab: makeGitlab(), baseUrl: `${ORIGIN}/approve` });
+  assert.equal(noOauth.linkFor({ project: PROJECT, iid: IID, action: 'rebase' }), null);
+  await withFlow({ signedOut: true }, async ({ gitlab, cookie, base }) => {
+    const res = await fetch(`${base}/approve/confirm`, { headers: { Cookie: cookie }, redirect: 'manual' });
+    assert.equal(res.status, 302);
+    assert.match(res.headers.get('location'), /\/oauth\/start$/);
+    const post = await fetch(`${base}/approve/confirm`, { method: 'POST', headers: { ...FORM, Origin: ORIGIN, Cookie: cookie }, body: new URLSearchParams({ csrf: 'x.y', user: '1', cred: 'oauth' }).toString() });
+    assert.equal(post.status, 401);
+    assert.equal(gitlab.calls.rebase.length, 0);
+  });
+});
+
+test('a token that belongs to another account rebases nothing', async () => {
+  await withFlow({ userId: 2 }, async ({ gitlab, page }) => {
+    const res = await page();
+    assert.equal(res.status, 409);
+    assert.match(await res.text(), /account changed/);
+    assert.equal(gitlab.calls.rebase.length, 0);
   });
 });
 
@@ -151,10 +199,13 @@ test('a refused rebase keeps the link, a rejected one explains', async () => {
 });
 
 test('rebase links can be switched off, and records are stored under their own key', async () => {
-  const off = new ApproveServer({ gitlab: makeGitlab(), baseUrl: `${ORIGIN}/approve`, rebaseEnabled: false });
+  const oauth = { clientId: 'c', clientSecret: 's' };
+  const off = new ApproveServer({ gitlab: makeGitlab(), baseUrl: `${ORIGIN}/approve`, oauth, rebaseEnabled: false });
   assert.equal(off.linkFor({ project: PROJECT, iid: IID, action: 'rebase' }), null);
   assert.ok(off.linkFor({ project: PROJECT, iid: IID, sha: SHA }), 'approve links are unaffected');
-  assert.equal(new ApproveServer({ gitlab: makeGitlab(), baseUrl: `${ORIGIN}/approve` }).rebaseEnabled, true);
+  const on = new ApproveServer({ gitlab: makeGitlab(), baseUrl: `${ORIGIN}/approve`, oauth });
+  assert.equal(on.rebaseEnabled, true);
+  assert.ok(on.linkFor({ project: PROJECT, iid: IID, action: 'rebase' }));
   // Signed-in users: only an approval is barred for the author; rebasing, merging and reopening are not.
   const signedIn = new ApproveServer({ gitlab: makeGitlab(), baseUrl: `${ORIGIN}/approve`, oauth: { clientId: 'c', clientSecret: 's' } });
   const author = { username: 'author' };
@@ -164,7 +215,7 @@ test('rebase links can be switched off, and records are stored under their own k
 });
 
 test('the card offers Rebase first, then Approve, and Merge only when GitLab says it is mergeable', () => {
-  const flow = new ApproveServer({ gitlab: makeGitlab(), baseUrl: `${ORIGIN}/approve`, mergeEnabled: true });
+  const flow = new ApproveServer({ gitlab: makeGitlab(), baseUrl: `${ORIGIN}/approve`, mergeEnabled: true, oauth: { clientId: 'c', clientSecret: 's' } });
   const watcher = new MergeRequestWatcher({
     config: { conversations: [], gitlab: { group: 'group', notify: { ci: { enable: true } } }, teams: { rich_messages: true } },
     gitlab: { mrLink: (p, i) => `https://gitlab.example.com/${p}/-/merge_requests/${i}`, findMrLinks: () => [] },
@@ -201,7 +252,7 @@ test('after a rebase the result page offers Approve for the new head, and one cl
     assert.match(await res.text(), /Approved in GitLab/);
     assert.equal(gitlab.calls.approve.length, 1);
     assert.equal(gitlab.calls.approve[0].opts.sha, NEW, 'guarded by the head the page showed');
-    assert.equal(gitlab.calls.notes.length, 1, 'only the bot rebase needs an attribution comment');
+    assert.equal(gitlab.calls.notes.length, 0, 'rebase and approval are both made as the visitor: no bot comment');
   });
 });
 
@@ -295,12 +346,11 @@ test('every successful action leaves a comment; the address is only in it when n
   }
 });
 
-test('a confirmed rebase comments, while the personal approval needs no bot attribution', async () => {
+test('a confirmed rebase and the personal approval after it leave no bot comment (GitLab records the visitor)', async () => {
   await withFlow({ reads: [{ rebase_in_progress: false, sha: NEW }] }, async ({ gitlab, confirm, follow }) => {
     const html = await (await confirm()).text();
-    assert.equal(gitlab.calls.notes.length, 1);
-    assert.match(gitlab.calls.notes[0], /Rebase requested via Microsoft Teams/);
+    assert.equal(gitlab.calls.notes.length, 0);
     await follow(html);
-    assert.equal(gitlab.calls.notes.length, 1);
+    assert.equal(gitlab.calls.notes.length, 0);
   });
 });
