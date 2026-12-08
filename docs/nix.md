@@ -70,7 +70,7 @@ service user (`teams-live` by default).
 the host can read. Never put a secret value there. Two ways keep it out:
 
 - **`*_file` keys** (`teams.credentials_file`, `gitlab.token_file`,
-  `jira.token_file`, `confluence.token_file`, `home_assistant.token_file`,
+  `jira.token_file`, `youtrack.token_file`, `confluence.token_file`, `home_assistant.token_file`,
   `browser_daemon.secret_file`) take a path, and teams-live reads the file.
 - **`{ _secret = "/path"; }`** works for any other value. teams-live replaces
   the object with the trimmed contents of the file when it starts, and fails
@@ -154,6 +154,7 @@ All keys are optional. Defaults are in [`src/config.mjs`](../src/config.mjs).
 | `gitlab.webhook.accept_shared_secret` | Keep accepting the shared secret next to the per-hook tokens (false). |
 | `jira.url`, `.token_file`, `.board_id` | Jira for `/sprint`, `/issue` and `/standup`. |
 | `jira.helpdesk_jql` | JQL of the dashboard's **Helpdesk** card, for example one swimlane of a board: `filter = 123 AND project = HELP AND statusCategory != Done ORDER BY Rank ASC`. |
+| `youtrack.url`, `.token_file` | YouTrack, next to Jira while projects move over: a ticket whose project exists in YouTrack (the list is read every hour) is shown from YouTrack, everything else from Jira. Links to either server get a card, and a Jira link to a moved project opens YouTrack. The sprint, helpdesk, transitions, ranking and personal keys stay on Jira. |
 | `confluence.url`, `.token_file` | Confluence instance and API token for doc links and `/doc`. |
 | `opsgenie.on_call_key`, `.support_key`, `.edge_key` | OpsGenie API keys for `/alerts` and `/oncall`. |
 | `opsgenie.on_call_schedule_id`, `.support_schedule_id` | Schedules for `/oncall`. |

@@ -1,0 +1,108 @@
+import test, { afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { JiraClient } from '../src/jira.mjs';
+import { YouTrackClient, YouTrackHttpError } from '../src/youtrack.mjs';
+import { routeIssueTrackers } from '../src/issue-trackers.mjs';
+
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+const YT = 'https://youtrack.example.test';
+const JIRA = 'https://jira.example.test';
+
+const ISSUE = {
+  idReadable: 'NEW-7',
+  summary: 'Move the thing',
+  resolved: null,
+  customFields: [
+    { name: 'State', value: { name: 'In Progress', isResolved: false } },
+    { name: 'Assignee', value: { fullName: 'Alice Example', login: 'alice' } },
+    { name: 'Priority', value: { name: 'Major' } },
+    { name: 'Type', value: { name: 'Bug' } },
+  ],
+};
+
+function serve(routes) {
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    const path = String(url).replace(/^https?:\/\/[^/]+\//, '');
+    const hit = Object.entries(routes).find(([prefix]) => path.startsWith(prefix));
+    const [status, body] = hit ? hit[1] : [404, {}];
+    return { ok: status < 300, status, text: async () => JSON.stringify(body), json: async () => body };
+  };
+  return calls;
+}
+
+function clients() {
+  const youtrack = new YouTrackClient({ url: YT, token: 'yt' });
+  const jira = new JiraClient({ url: JIRA, token: 'jira' });
+  return { youtrack, jira, router: routeIssueTrackers(jira, youtrack) };
+}
+
+test('without a configured YouTrack the router is the Jira client', () => {
+  const jira = new JiraClient({ url: JIRA, token: 'jira' });
+  assert.equal(routeIssueTrackers(jira, new YouTrackClient({})), jira);
+});
+
+test('YouTrack finds its own issue links, with or without slug or board parameter', () => {
+  const { youtrack } = clients();
+  const text = `see ${YT}/issue/new-7/some-title, ${YT}/agiles/1-2/current?issue=NEW-8 and ${JIRA}/browse/OLD-1`;
+  assert.deepEqual(youtrack.findIssueLinks(text), [
+    { key: 'NEW-7', url: `${YT}/issue/NEW-7` },
+    { key: 'NEW-8', url: `${YT}/issue/NEW-8` },
+  ]);
+});
+
+test('getIssue maps YouTrack fields to the Jira shape', async () => {
+  serve({ 'api/issues/NEW-7': [200, ISSUE] });
+  const { youtrack } = clients();
+  assert.deepEqual(await youtrack.getIssue('new-7'), {
+    key: 'NEW-7',
+    summary: 'Move the thing',
+    status: 'In Progress',
+    statusCategory: 'indeterminate',
+    assignee: 'Alice Example',
+    priority: 'Major',
+    issueType: 'Bug',
+    url: `${YT}/issue/NEW-7`,
+  });
+});
+
+test('an unreadable YouTrack issue is an issue access error, not an auth alarm', async () => {
+  serve({ 'api/issues/': [403, {}] });
+  const alarms = [];
+  const youtrack = new YouTrackClient({ url: YT, token: 'yt', onAuthError: (e) => alarms.push(e) });
+  const err = await youtrack.getIssue('NEW-1').catch((e) => e);
+  assert.ok(err instanceof YouTrackHttpError);
+  assert.equal(err.isIssueAccessError, true);
+  assert.deepEqual(alarms, []);
+});
+
+test('the router sends keys of YouTrack projects to YouTrack and the rest to Jira', async () => {
+  const calls = serve({
+    'api/admin/projects': [200, [{ shortName: 'NEW' }]],
+    'api/issues/NEW-7': [200, ISSUE],
+    'rest/api/2/issue/OLD-1': [200, { key: 'OLD-1', fields: { summary: 'Old', status: { name: 'Open' } } }],
+  });
+  const { router } = clients();
+  assert.equal((await router.getIssue('NEW-7')).url, `${YT}/issue/NEW-7`);
+  assert.equal((await router.getIssue('OLD-1')).url, `${JIRA}/browse/OLD-1`);
+  assert.equal(calls.filter((c) => c.includes('admin/projects')).length, 1);
+
+  // Links of both servers; a Jira link to a project that moved now opens YouTrack.
+  const links = router.findIssueLinks(`${JIRA}/browse/OLD-1 ${YT}/issue/NEW-7 ${JIRA}/browse/NEW-9`);
+  assert.deepEqual(links, [
+    { key: 'NEW-7', url: `${YT}/issue/NEW-7` },
+    { key: 'OLD-1', url: `${JIRA}/browse/OLD-1` },
+    { key: 'NEW-9', url: `${YT}/issue/NEW-9` },
+  ]);
+
+  // Merge request branches and titles name the ticket the same way for both trackers.
+  assert.deepEqual(router.findAssociatedIssue({ source_branch: 'feature/NEW-12-thing' }), { key: 'NEW-12', url: `${YT}/issue/NEW-12` });
+  assert.deepEqual(router.findAssociatedIssue({ title: '[OLD-3] fix' }), { key: 'OLD-3', url: `${JIRA}/browse/OLD-3` });
+  assert.equal(router.issueUrl('NEW-1'), `${YT}/issue/NEW-1`);
+  assert.equal(router.baseUrl, JIRA);
+});

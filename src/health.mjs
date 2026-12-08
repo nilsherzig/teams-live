@@ -5,7 +5,7 @@ import { createLogger } from './logger.mjs';
 const log = createLogger('health');
 
 export class HealthMonitor {
-  constructor({ stateDir, gitlab, jira, confluence = null, opsgenie, hrworks, screenshot = null, authManager, getTrouter }) {
+  constructor({ stateDir, gitlab, jira, youtrack = null, confluence = null, opsgenie, hrworks, screenshot = null, authManager, getTrouter }) {
     this.stateDir = stateDir || process.env.XDG_STATE_HOME || '/var/lib/teams-live/state';
     this.healthPath = path.join(this.stateDir, 'health.json');
     this.gitlab = gitlab;
@@ -19,6 +19,7 @@ export class HealthMonitor {
     this.serviceStatus = {
       gitlab: { status: gitlab?.token ? 'ok' : 'unconfigured', error: null, last_check: null },
       jira: { status: jira?.isConfigured() ? 'ok' : 'unconfigured', error: null, last_check: null },
+      youtrack: { status: youtrack?.isConfigured?.() ? 'ok' : 'unconfigured', error: null, last_check: null },
       confluence: { status: confluence?.isConfigured?.() ? 'ok' : 'unconfigured', error: null, last_check: null },
       opsgenie: { status: opsgenie?.isConfigured() ? 'ok' : 'unconfigured', error: null, last_check: null },
       homeassistant: { status: hrworks?.isConfigured?.() ? 'ok' : 'unconfigured', error: null, last_check: null },

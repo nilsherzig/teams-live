@@ -482,6 +482,22 @@ export function loadConfig(configPath) {
     jira.token = process.env.JIRA_TOKEN.trim();
   }
 
+  const youtrack = {
+    url: (getString(fileConfig.youtrack?.url) || process.env.YOUTRACK_URL || '').replace(/\/+$/, ''),
+    token_file: getNullableString(fileConfig.youtrack?.token_file) || process.env.YOUTRACK_TOKEN_FILE || null,
+    token: null,
+  };
+
+  if (youtrack.token_file && fs.existsSync(youtrack.token_file)) {
+    try {
+      youtrack.token = fs.readFileSync(youtrack.token_file, 'utf8').trim();
+    } catch (e) {
+      log.warn(`Could not read YouTrack token file ${youtrack.token_file}: ${e.message}`);
+    }
+  } else if (process.env.YOUTRACK_TOKEN) {
+    youtrack.token = process.env.YOUTRACK_TOKEN.trim();
+  }
+
   const confluence = {
     url: (getString(fileConfig.confluence?.url) || process.env.CONFLUENCE_URL || 'https://wiki.wiit.one').replace(/\/+$/, ''),
     token_file: getNullableString(fileConfig.confluence?.token_file) || process.env.CONFLUENCE_TOKEN_FILE || null,
@@ -605,6 +621,7 @@ export function loadConfig(configPath) {
     gitlab,
     github,
     jira,
+    youtrack,
     confluence,
     opsgenie,
     home_assistant: homeAssistant,

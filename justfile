@@ -14,6 +14,8 @@ check:
   node --check src/gitlab.mjs
   node --check src/github.mjs
   node --check src/jira.mjs
+  node --check src/youtrack.mjs
+  node --check src/issue-trackers.mjs
   node --check src/confluence.mjs
   node --check src/screenshot.mjs
   node --check src/opsgenie.mjs

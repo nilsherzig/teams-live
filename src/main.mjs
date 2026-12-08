@@ -4,6 +4,8 @@ import { loadConfig } from './config.mjs';
 import { AuthManager } from './auth.mjs';
 import { GitLabClient } from './gitlab.mjs';
 import { JiraClient } from './jira.mjs';
+import { YouTrackClient } from './youtrack.mjs';
+import { routeIssueTrackers } from './issue-trackers.mjs';
 import { ConfluenceClient } from './confluence.mjs';
 import { OpsGenieClient, humanizeRecipient } from './opsgenie.mjs';
 import { GitHubClient } from './github.mjs';
@@ -45,6 +47,7 @@ function dashboardSources({ jira: sharedJira, opsgenie: sharedOpsgenie, hrworks,
     // A ticket for the preview drawer, with what the sprint list leaves out (description, reporter, labels, dates).
     issue: jira.isConfigured()
       ? async (key, keys) => {
+          if (jira.trackerFor?.(key) === jira.youtrack) return jira.youtrack.getIssueDetails(key);
           const fields = 'summary,status,assignee,reporter,priority,issuetype,description,labels,created,updated';
           const res = await jiraFor(keys).request(`rest/api/2/issue/${encodeURIComponent(key)}?fields=${fields}`, { resource: true });
           const f = res.fields || {};
@@ -69,6 +72,8 @@ function dashboardSources({ jira: sharedJira, opsgenie: sharedOpsgenie, hrworks,
     // The merge requests a ticket links explicitly in Jira (remote links to GitLab merge requests).
     issueLinks: jira.isConfigured()
       ? async (key, keys) => {
+          // YouTrack tickets keep no remote links to merge requests.
+          if (jira.trackerFor?.(key) === jira.youtrack) return [];
           const links = (await jiraFor(keys).request(`rest/api/2/issue/${encodeURIComponent(key)}/remotelink`, { resource: true })) || [];
           return (Array.isArray(links) ? links : [])
             .map((l) => ({ url: String(l.object?.url || ''), title: String(l.object?.title || '') }))
@@ -265,13 +270,25 @@ async function main() {
     onAuthError: (err) => handleAuthError('GitLab', err),
     onSuccess: () => handleServiceSuccess('GitLab'),
   });
-  const jira = new JiraClient({
+  const jiraClient = new JiraClient({
     ...config.jira,
     helpdeskJql: config.jira.helpdesk_jql,
     helpdeskCacheFile: config.gitlab?.state_dir ? path.join(config.gitlab.state_dir, 'helpdesk-cache.json') : null,
     onAuthError: (err) => handleAuthError('Jira', err),
     onSuccess: () => handleServiceSuccess('Jira'),
   });
+  const youtrack = new YouTrackClient({
+    ...config.youtrack,
+    onAuthError: (err) => handleAuthError('YouTrack', err),
+    onSuccess: () => handleServiceSuccess('YouTrack'),
+  });
+  // Tickets go to YouTrack once it has their project, otherwise to Jira (see issue-trackers.mjs).
+  const jira = routeIssueTrackers(jiraClient, youtrack);
+  if (youtrack.isConfigured()) {
+    const refresh = () => youtrack.refreshProjects({ force: true }).catch((err) => log.warn(`Could not read the YouTrack projects: ${err.message}`));
+    void refresh();
+    setInterval(refresh, 60 * 60 * 1000).unref();
+  }
   const confluence = new ConfluenceClient({
     ...config.confluence,
     onAuthError: (err) => handleAuthError('Confluence', err),
@@ -309,6 +326,7 @@ async function main() {
   health = new HealthMonitor({
     gitlab,
     jira,
+    youtrack,
     confluence,
     opsgenie,
     hrworks,
