@@ -1,4 +1,7 @@
 import './test-guard.mjs';
+import { createLogger } from './logger.mjs';
+
+const log = createLogger('issue-trackers');
 
 /**
  * Jira and YouTrack side by side, while projects move from one to the other: a ticket key belongs to YouTrack
@@ -34,6 +37,23 @@ export function routeIssueTrackers(jira, youtrack) {
     findIssueKeys: async (text, options) => {
       const [ours, theirs] = await Promise.all([youtrack.findIssueKeys(text), jiraOn() ? jira.findIssueKeys(text, options) : []]);
       return [...new Set([...ours, ...theirs])];
+    },
+    // The sprint board: Jira's active sprint and, after it, the current sprint of the YouTrack board (see
+    // YouTrackClient.getActiveSprintTasks). One tracker failing leaves the other's tickets on the board.
+    getActiveSprintTasks: async () => {
+      const [ours, theirs] = await Promise.allSettled([
+        jiraOn() ? jira.getActiveSprintTasks() : null,
+        youtrack.getActiveSprintTasks({ project: jira.project }),
+      ]);
+      if (ours.status === 'rejected' && (theirs.status === 'rejected' || !theirs.value?.total)) throw ours.reason;
+      if (theirs.status === 'rejected' && !ours.value) throw theirs.reason;
+      if (theirs.status === 'rejected') log.warn(`Could not read the YouTrack sprint: ${theirs.reason?.message}`);
+      // A ticket both list (a project in the middle of its move) is shown once, as YouTrack has it.
+      const yt = theirs.status === 'fulfilled' ? theirs.value : null;
+      const moved = new Set(['todo', 'inProgress', 'inReview'].flatMap((c) => (yt?.[c] || []).map((t) => t.key)));
+      const join = (col) => [...(ours.value?.[col] || []).filter((t) => !moved.has(t.key)), ...(yt?.[col] || [])];
+      const out = { todo: join('todo'), inProgress: join('inProgress'), inReview: join('inReview') };
+      return { total: out.todo.length + out.inProgress.length + out.inReview.length, ...out };
     },
     getIssue: async (key) => {
       await youtrack.refreshProjects().catch(() => null);

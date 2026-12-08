@@ -485,6 +485,8 @@ export function loadConfig(configPath) {
   const youtrack = {
     url: (getString(fileConfig.youtrack?.url) || process.env.YOUTRACK_URL || '').replace(/\/+$/, ''),
     token_file: getNullableString(fileConfig.youtrack?.token_file) || process.env.YOUTRACK_TOKEN_FILE || null,
+    // The agile board shown on the dashboard's sprint board next to Jira's (name or id); optional.
+    board: getString(fileConfig.youtrack?.board) || process.env.YOUTRACK_BOARD || '',
     token: null,
   };
 

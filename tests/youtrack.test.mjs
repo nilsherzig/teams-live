@@ -143,3 +143,74 @@ test('a visitor\'s own YouTrack token: as() reads with it, keeps the project lis
   assert.equal(routed.token, 'jira-mine');
   assert.equal(routeIssueTrackers(jira, youtrack).as('jira-mine').youtrack, youtrack, 'each tracker falls back to the shared token on its own');
 });
+
+const BOARD = {
+  id: 'B1',
+  name: 'Team board',
+  projects: [{ shortName: 'CKS' }],
+  currentSprint: { id: 'S1' },
+  columnSettings: {
+    field: { name: 'State' },
+    columns: [
+      { presentation: 'Open', fieldValues: [{ name: 'Open' }] },
+      { presentation: 'In Progress', fieldValues: [{ name: 'In Progress' }] },
+      { presentation: 'Review', fieldValues: [{ name: 'In Review' }] },
+      { presentation: 'Done', fieldValues: [{ name: 'Done' }] },
+    ],
+  },
+};
+const ytIssue = (id, state, who = 'Alice Example', resolved = null) => ({
+  idReadable: id,
+  summary: `Ticket ${id}`,
+  resolved,
+  customFields: [
+    { name: 'State', value: { name: state, isResolved: Boolean(resolved) } },
+    { name: 'Assignee', value: { fullName: who, login: 'x' } },
+  ],
+});
+
+test('the sprint board holds Jira\'s active sprint and the current sprint of the YouTrack board', async () => {
+  serve({
+    'api/agiles?': [200, [BOARD, { ...BOARD, id: 'B2', projects: [{ shortName: 'OTHER' }] }]],
+    'api/agiles/B1/sprints/S1': [200, { issues: [ytIssue('CKS-9', 'Open'), ytIssue('CKS-8', 'In Progress'), ytIssue('CKS-7', 'In Review', 'Bob'), ytIssue('CKS-6', 'Done', 'Bob', 1)] }],
+    'rest/api/2/search': [200, { issues: [{ key: 'CKS-1', fields: { summary: 'Jira one', status: { name: 'To Do', statusCategory: { key: 'new' } }, assignee: { displayName: 'Bob' } } }] }],
+  });
+  const sprint = await clients().router.getActiveSprintTasks();
+  assert.equal(sprint.total, 4);
+  assert.deepEqual(sprint.todo.map((t) => t.key), ['CKS-1', 'CKS-9']);
+  assert.deepEqual(sprint.inProgress.map((t) => [t.key, t.assignee, t.tracker, t.url]), [['CKS-8', 'Alice Example', 'youtrack', `${YT}/issue/CKS-8`]]);
+  assert.deepEqual(sprint.inReview.map((t) => t.key), ['CKS-7']);
+});
+
+test('a YouTrack board without the Jira project adds nothing; a failing YouTrack leaves the Jira sprint', async () => {
+  serve({
+    'api/agiles?': [200, [{ ...BOARD, projects: [{ shortName: 'OTHER' }] }]],
+    'rest/api/2/search': [200, { issues: [{ key: 'CKS-1', fields: { summary: 'Jira one', status: { name: 'To Do' } } }] }],
+  });
+  assert.equal((await clients().router.getActiveSprintTasks()).total, 1);
+  serve({
+    'api/agiles?': [500, {}],
+    'rest/api/2/search': [200, { issues: [{ key: 'CKS-1', fields: { summary: 'Jira one', status: { name: 'To Do' } } }] }],
+  });
+  assert.deepEqual((await clients().router.getActiveSprintTasks()).todo.map((t) => t.key), ['CKS-1']);
+});
+
+test('a configured board is read by name, and moving a ticket sets the State of the target column', async () => {
+  const youtrack = new YouTrackClient({ url: YT, token: 'yt', board: 'team board' });
+  const posts = [];
+  globalThis.fetch = async (url, options = {}) => {
+    const path = String(url).replace(/^https?:\/\/[^/]+\//, '');
+    if (options.method === 'POST') posts.push([path, JSON.parse(options.body)]);
+    const body = path.startsWith('api/agiles?')
+      ? [{ ...BOARD, projects: [{ shortName: 'ELSE' }] }]
+      : path.startsWith('api/agiles/B1/sprints/S1')
+        ? { issues: [ytIssue('ELSE-1', 'Open')] }
+        : {};
+    return { ok: true, status: 200, text: async () => JSON.stringify(body), json: async () => body };
+  };
+  const sprint = await youtrack.getActiveSprintTasks({ project: 'CKS' });
+  assert.deepEqual(sprint.todo.map((t) => t.key), ['ELSE-1']);
+  assert.equal(await youtrack.moveToColumn('ELSE-1', 'inReview'), 'In Review');
+  assert.deepEqual(posts, [['api/commands', { query: 'State {In Review}', issues: [{ idReadable: 'ELSE-1' }] }]]);
+  await assert.rejects(() => youtrack.moveToColumn('ELSE-404', 'inProgress'), /no column/);
+});

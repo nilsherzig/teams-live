@@ -154,7 +154,7 @@ All keys are optional. Defaults are in [`src/config.mjs`](../src/config.mjs).
 | `gitlab.webhook.accept_shared_secret` | Keep accepting the shared secret next to the per-hook tokens (false). |
 | `jira.url`, `.token_file`, `.board_id` | Jira for `/sprint`, `/issue` and `/standup`. |
 | `jira.helpdesk_jql` | JQL of the dashboard's **Helpdesk** card, for example one swimlane of a board: `filter = 123 AND project = HELP AND statusCategory != Done ORDER BY Rank ASC`. |
-| `youtrack.url`, `.token_file` | YouTrack, next to Jira while projects move over: a ticket whose project exists in YouTrack (the list is read every hour) is shown from YouTrack, everything else from Jira. Links to either server get a card, and a Jira link to a moved project opens YouTrack. The sprint, helpdesk, transitions, ranking and personal keys stay on Jira. |
+| `youtrack.url`, `.token_file`, `.board` | YouTrack, next to Jira while projects move over: a ticket whose project exists in YouTrack (the list is read every hour) is shown from YouTrack, everything else from Jira. Links to either server get a card, and a Jira link to a moved project opens YouTrack. The sprint board (dashboard, `/sprint`, the "Sprint ticket assigned" notification) adds the open tickets of the current sprint of the YouTrack agile board `board` (name or id), or without it of the boards that hold the Jira sprint's project once that project is in YouTrack. Moving such a ticket on the dashboard sets its State to the value of the board's matching column (first column, then those named like progress and review); their order stays YouTrack's. The helpdesk list stays on Jira. |
 | `confluence.url`, `.token_file` | Confluence instance and API token for doc links and `/doc`. |
 | `opsgenie.on_call_key`, `.support_key`, `.edge_key` | OpsGenie API keys for `/alerts` and `/oncall`. |
 | `opsgenie.on_call_schedule_id`, `.support_schedule_id` | Schedules for `/oncall`. |
@@ -698,7 +698,7 @@ keys (one per team). A key stays in that browser (local storage) and is sent wit
 own header (`X-TL-Jira-Key`, `X-TL-YouTrack-Key`, `X-TL-Opsgenie-Oncall-Key`, `X-TL-Opsgenie-Support-Key`); the
 server uses it for that request only, never stores or logs it, and caches what it read under a fingerprint of the
 key, so two visitors never share an answer. Each tracker uses the visitor's key when given, else the shared one:
-YouTrack tickets in the details panel are read with the visitor's YouTrack token. The Test button asks the service
+YouTrack tickets (the sprint board, moves, the details panel) are read with the visitor's YouTrack token. The Test button asks the service
 (`/api/users/me` for YouTrack) whether it accepts the key.
 
 The dashboard uses the same OAuth application and callback; the proxy must forward the dashboard path and its sub-paths (`/data`, `/approve`, `/signin`, `/signout`, `/push`). With `dashboard.path = "/dashboard"` the proxy can also send `/` there, so the host itself opens the dashboard.

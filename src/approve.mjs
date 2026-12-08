@@ -1991,6 +1991,7 @@ export class ApproveServer {
     const data = await this.dashboardData(session);
     const columnOf = (k) => ['todo', 'inProgress', 'inReview'].find((c) => (data.sprint.data?.[c] || []).some((t) => String(t.key).toUpperCase() === k));
     const from = columnOf(key);
+    const tracker = ['todo', 'inProgress', 'inReview'].some((c) => (data.sprint.data?.[c] || []).some((t) => String(t.key).toUpperCase() === key && t.tracker === 'youtrack')) ? 'YouTrack' : 'Jira';
     if (!from) return answer('failed', `${key} is not on the sprint board. Nothing was changed.`, 404);
     if ([before, after].some((k) => k && !columnOf(k))) return answer('failed', 'The neighbouring ticket is not on the sprint board. Nothing was changed.', 404);
     const fn = this.dashboard.sources?.move;
@@ -2006,7 +2007,7 @@ export class ApproveServer {
       }
     } catch (err) {
       log(`Dashboard: moving ${key} for ${session.user.username} failed: ${err.message}`);
-      return answer('failed', err.userFacing ? `${key}: ${err.message} Nothing was changed.` : `Jira did not move ${key}. Reload the board to see its current state.`);
+      return answer('failed', err.userFacing ? `${key}: ${err.message} Nothing was changed.` : `${tracker} did not move ${key}. Reload the board to see its current state.`);
     } finally {
       this.dropSource('sprint');
       this.dashData.clear();
@@ -2018,8 +2019,8 @@ export class ApproveServer {
       return answer('moved', status ? `${key} moved to ${status}.` : `${key} ranked ${before ? `above ${before}` : `below ${after}`}.`);
     } catch (err) {
       log(`Dashboard: ranking ${key} for ${session.user.username} failed: ${err.message}`);
-      if (status) return answer('moved', `${key} moved to ${status}, but Jira kept its old order.`);
-      return answer('failed', `Jira did not reorder ${key}. Reload the board to see its current order.`);
+      if (status) return answer('moved', `${key} moved to ${status}, but ${err.userFacing ? err.message.replace(/\.$/, '') : `${tracker} kept its old order`}.`);
+      return answer('failed', err.userFacing ? `${key}: ${err.message} Nothing was changed.` : `${tracker} did not reorder ${key}. Reload the board to see its current order.`);
     } finally {
       this.dropSource('sprint');
       this.dashData.clear();

@@ -22,6 +22,19 @@ function customField(issue, name) {
   return (issue?.customFields || []).find((f) => String(f?.name || '').toLowerCase() === lower)?.value ?? null;
 }
 
+/**
+ * The State values a board's columns stand for, by dashboard column: the first column is "to do", the first one
+ * named like progress is "in progress", the first named like review is "in review". Boards grouped by another
+ * field than State have none.
+ */
+function boardColumns(board) {
+  const settings = board?.columnSettings;
+  if (String(settings?.field?.name || '').toLowerCase() !== 'state') return {};
+  const columns = (settings.columns || []).map((c) => ({ name: String(c?.presentation || ''), state: c?.fieldValues?.[0]?.name || '' })).filter((c) => c.state);
+  const find = (re, not) => columns.find((c) => re.test(c.name) && !(not && not.test(c.name)))?.state || '';
+  return { todo: columns[0]?.state || '', inProgress: find(/progress|doing/i, /review/i), inReview: find(/review/i) };
+}
+
 function isoDate(ms) {
   return Number.isFinite(ms) ? new Date(ms).toISOString() : '';
 }
@@ -41,9 +54,13 @@ function statusCategory(issue, state) {
  * server and kept for a few hours (`refreshProjects`).
  */
 export class YouTrackClient {
-  constructor({ url = '', token = '', onAuthError = null, onSuccess = null } = {}) {
+  constructor({ url = '', token = '', board = '', onAuthError = null, onSuccess = null } = {}) {
     this.baseUrl = String(url || '').replace(/\/+$/, '');
     this.token = token || '';
+    // The agile board whose current sprint the dashboard shows next to Jira's (name or id). Without one, the
+    // boards of the Jira sprint's project are used once that project has moved here.
+    this.board = String(board || '').trim();
+    this.boardColumns = new Map();
     this.onAuthError = onAuthError;
     this.onSuccess = onSuccess;
     this.projects = null;
@@ -211,6 +228,64 @@ export class YouTrackClient {
       created: isoDate(issue?.created),
       updated: isoDate(issue?.updated),
     };
+  }
+
+  /**
+   * The open tickets of the current sprint, in the shape of JiraClient.getActiveSprintTasks (`{total, todo,
+   * inProgress, inReview}`): of the configured board, else of every board that holds `project` (the Jira
+   * sprint's project key, once it has moved here). No such board: an empty sprint.
+   */
+  async getActiveSprintTasks({ project = '' } = {}) {
+    const empty = { total: 0, todo: [], inProgress: [], inReview: [] };
+    if (!this.isConfigured()) return empty;
+    const boards = (await this.sprintBoards(project)).filter((b) => b?.id && b?.currentSprint?.id);
+    if (!boards.length) return empty;
+    const seen = new Set();
+    const out = { ...empty, todo: [], inProgress: [], inReview: [] };
+    for (const board of boards) {
+      const sprint = await this.request(`api/agiles/${encodeURIComponent(board.id)}/sprints/${encodeURIComponent(board.currentSprint.id)}?fields=issues(${ISSUE_FIELDS})`);
+      for (const raw of sprint?.issues || []) {
+        if (raw?.resolved || !raw?.idReadable || seen.has(raw.idReadable)) continue;
+        seen.add(raw.idReadable);
+        const issue = this.mapIssue(raw, raw.idReadable);
+        if (issue.statusCategory === 'done') continue;
+        const item = { key: issue.key, summary: issue.summary, assignee: issue.assignee, status: issue.status, url: issue.url, tracker: 'youtrack' };
+        this.boardColumns.set(issue.key, board.columns);
+        const name = issue.status.toLowerCase();
+        if (name.includes('review')) out.inReview.push(item);
+        else if (issue.statusCategory === 'indeterminate') out.inProgress.push(item);
+        else out.todo.push(item);
+      }
+    }
+    out.total = out.todo.length + out.inProgress.length + out.inReview.length;
+    return out;
+  }
+
+  /** The agile boards whose current sprint is read, each with the State value of its to do, progress and review columns. */
+  async sprintBoards(project) {
+    const wanted = this.board.toLowerCase();
+    const key = String(project || '').trim().toUpperCase();
+    if (!wanted && !key) return [];
+    const fields = 'id,name,projects(shortName),currentSprint(id),columnSettings(field(name),columns(presentation,fieldValues(name)))';
+    const list = await this.request(`api/agiles?fields=${fields}&$top=200`);
+    const boards = (Array.isArray(list) ? list : []).filter((b) =>
+      wanted
+        ? String(b?.id || '').toLowerCase() === wanted || String(b?.name || '').toLowerCase() === wanted
+        : (b?.projects || []).some((p) => String(p?.shortName || '').toUpperCase() === key),
+    );
+    return boards.map((b) => ({ ...b, columns: boardColumns(b) }));
+  }
+
+  /**
+   * Moves a sprint ticket to the dashboard column `todo`, `inProgress` or `inReview`: sets its State to the value
+   * of the matching column of its board. Returns the new state.
+   */
+  async moveToColumn(issueKey, column) {
+    const key = String(issueKey || '').trim().toUpperCase();
+    const state = this.boardColumns.get(key)?.[column];
+    if (!state) throw Object.assign(new Error('Its YouTrack board has no column for that.'), { userFacing: true });
+    await this.request('api/commands', { method: 'POST', body: { query: `State {${state}}`, issues: [{ idReadable: key }] }, resource: true });
+    return state;
   }
 
   mapIssue(issue, fallbackKey) {

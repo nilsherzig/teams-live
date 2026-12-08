@@ -37,7 +37,7 @@ function dashboardSources({ jira: sharedJira, opsgenie: sharedOpsgenie, hrworks,
   // they brought some; without them the shared accounts are used. The keys are never kept.
   const jira = sharedJira;
   const opsgenie = sharedOpsgenie;
-  const jiraFor = (keys) => sharedJira.as(keys?.jira);
+  const jiraFor = (keys) => sharedJira.as(keys?.jira, keys?.youtrack);
   // YouTrack tickets (the details panel) are read with the visitor's own YouTrack token when they brought one.
   const youtrackFor = (keys) => sharedJira.youtrack?.as?.(keys?.youtrack) ?? sharedJira.youtrack;
   const opsgenieFor = (keys) => sharedOpsgenie.as({ onCall: keys?.opsgenie_oncall, support: keys?.opsgenie_support });
@@ -116,8 +116,10 @@ function dashboardSources({ jira: sharedJira, opsgenie: sharedOpsgenie, hrworks,
         : null,
     // Moves a sprint ticket to a board column with the Jira transition that leads there: the target status's
     // category (to do, in progress) or, for review, a target status named like it. Returns the new status name.
+    // A YouTrack ticket gets the State of the matching column of its board.
     move: jira.isConfigured()
       ? async (key, column, keys) => {
+          if (jira.trackerFor?.(key) === jira.youtrack) return youtrackFor(keys).moveToColumn(key, column);
           const j = jiraFor(keys);
           const path = `rest/api/2/issue/${encodeURIComponent(key)}/transitions`;
           const { transitions = [] } = (await j.request(path, { resource: true })) || {};
@@ -133,6 +135,9 @@ function dashboardSources({ jira: sharedJira, opsgenie: sharedOpsgenie, hrworks,
     // Ranks a sprint ticket directly above `before` or below `after` (Jira Software's board order).
     rank: jira.isConfigured()
       ? async (key, { before, after }, keys) => {
+          if ([key, before, after].some((k) => k && jira.trackerFor?.(k) === jira.youtrack)) {
+            throw Object.assign(new Error('YouTrack tickets keep the order of their YouTrack board.'), { userFacing: true });
+          }
           const body = { issues: [key], ...(before ? { rankBeforeIssue: before } : { rankAfterIssue: after }) };
           const res = await jiraFor(keys).request('rest/agile/1.0/issue/rank', { method: 'PUT', body, resource: true });
           const bad = (res?.entries || []).find((e) => e.status >= 400);
