@@ -9,7 +9,9 @@
 // Usage:
 //   node src/smoke-rich.mjs <conversationId> [--mode regular|rich|both] [--kind <kind>[,<kind>...]|all] [--dry-run]
 //
-// Kinds: mr, mr-merged, mr-rebase, job, pipeline, jira, opsgenie, confluence, code, startup, shutdown.
+// Kinds: mr, mr-merged, mr-rebase, job, pipeline, jira, opsgenie, confluence, code, startup, shutdown,
+// meeting-soon, meeting-live, meeting-ended, meeting-cancelled, meeting-room (`meeting` = all five).
+// --no-reply skips the quote reply and update checks at the end (just the samples).
 // `code` runs a sample blob link through the real GitLabClient.findBlobLinks / getBlobPreview
 // (the file comes from an in-process stub, no GitLab is contacted) and the code preview card.
 // --dry-run prints the payloads instead of sending them (no Teams session needed).
@@ -26,12 +28,14 @@ import {
   buildConfluencePageCard,
   buildJiraIssueCard,
   buildJobCard,
+  buildMeetingCard,
   buildMergeRequestCard,
   buildOpsGenieAlertCard,
   buildPipelineCard,
   formatCodePreviewMarkdown,
 } from './cards.mjs';
 import { GitLabClient } from './gitlab.mjs';
+import { fallbackAvatar } from './card-user-row.mjs';
 import { buildLifecycleCard, lifecycleMarkdown } from './lifecycle-card.mjs';
 
 const BASE = 'https://example.com';
@@ -79,7 +83,44 @@ const LIFECYCLE_HOST_FACTS = [
   ['PID', '`4242`'],
 ];
 
+// Meeting reminders: one meeting 5 minutes from now, in every phase of its card.
+const meetingNow = Date.now();
+const meetingStart = Math.ceil((meetingNow + 5 * 60_000) / 60_000) * 60_000;
+const sampleMeeting = {
+  subject: 'Example weekly sync',
+  startTime: new Date(meetingStart).toISOString(),
+  endTime: new Date(meetingStart + 45 * 60_000).toISOString(),
+  organizer: { name: 'Alice Example', email: 'alice@example.com' },
+  isOnlineMeeting: true,
+  joinUrl: `${BASE}/teams/meetup-join/example`,
+  threadId: '19:meeting_example@thread.v2',
+  myResponse: 'Accepted',
+  eventType: 'Occurrence',
+};
+const meetingFixture = (phase, overrides = {}, now = meetingNow) => () => {
+  const meeting = { ...sampleMeeting, ...overrides };
+  const name = meeting.organizer.name;
+  return {
+    markdown: `📅 **${meeting.subject}** (${phase})`,
+    card: buildMeetingCard(meeting, { phase, now, timeZone: 'Europe/Berlin', avatars: { [name]: fallbackAvatar(name) } }),
+  };
+};
+const MEETING_KINDS = ['meeting-soon', 'meeting-live', 'meeting-ended', 'meeting-cancelled', 'meeting-room'];
+
 const FIXTURES = {
+  'meeting-soon': meetingFixture('soon'),
+  'meeting-live': meetingFixture('live', {}, meetingStart + 60_000),
+  'meeting-ended': meetingFixture('ended'),
+  'meeting-cancelled': meetingFixture('cancelled', { myResponse: 'Tentative' }),
+  'meeting-room': meetingFixture('soon', {
+    subject: 'Quarterly planning workshop with a rather long title that wraps on a phone',
+    isOnlineMeeting: false,
+    joinUrl: '',
+    threadId: '',
+    location: 'Building B, 3rd floor, Example room',
+    organizer: { name: 'Bob Example', email: 'bob@example.com' },
+    eventType: 'Single',
+  }),
   mr: () => ({
     markdown: `**MR !42** Add example feature\nApproved by Alice Example, pipeline passed.`,
     card: buildMergeRequestCard({ ...mrBase, state: 'open', approved: true, approvedBy: ['Alice Example'], autoMerge: true, autoMergeUser: 'Bob Example' }),
@@ -185,14 +226,15 @@ const FIXTURES = {
 };
 
 function parseArgs(argv) {
-  const opts = { mode: 'both', kinds: ['mr', 'jira'], dryRun: false, conversationId: null };
+  const opts = { mode: 'both', kinds: ['mr', 'jira'], dryRun: false, reply: true, conversationId: null };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--dry-run') opts.dryRun = true;
+    else if (arg === '--no-reply') opts.reply = false;
     else if (arg === '--mode') opts.mode = argv[++i];
     else if (arg === '--kind') {
       const value = argv[++i] || '';
-      opts.kinds = value === 'all' ? Object.keys(FIXTURES) : value.split(',').filter(Boolean);
+      opts.kinds = value === 'all' ? Object.keys(FIXTURES) : value.split(',').filter(Boolean).flatMap((k) => (k === 'meeting' ? MEETING_KINDS : [k]));
     } else if (!arg.startsWith('--') && !opts.conversationId) opts.conversationId = arg;
     else throw new Error(`Unknown argument: ${arg}`);
   }
@@ -252,6 +294,7 @@ async function main() {
     console.error('Nothing was sent successfully; skipping the reply and update checks.');
     process.exit(1);
   }
+  if (!opts.reply) return;
 
   // Quote reply and in-place update of that reply, once per requested mode.
   // In rich mode the reply is finally updated back to regular text, which must clear the card.
