@@ -492,6 +492,9 @@ export class HRWorksClient {
       for (const ab of own) {
         const { start, end } = getInclusiveDateRange(ab.start, ab.end);
         const entry = { name: member.displayName, category: ab.category || 'Leave', startDate: start, endDate: end, status: ab.status || '' };
+        // A public holiday's name is its hover text in HR WORKS ("1st Day of Christmas").
+        const note = String(ab.tooltip || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+        if (note && /public holiday|bank holiday|feiertag/i.test(entry.category) && !/status:/i.test(note)) entry.holiday = note.slice(0, 80);
         const key = `${entry.name}|${start}|${end}|${entry.category}`;
         if (!start || end < from || start > until || seen.has(key)) continue;
         seen.add(key);

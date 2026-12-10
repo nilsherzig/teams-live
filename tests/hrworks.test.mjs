@@ -497,3 +497,23 @@ test('team leave: the team from the team calendar, their absences from everythin
   ], 'both absences, each once');
   assert.deepEqual(client.teamLeave(team, '2026-12-20', '2026-12-31').absences, [], 'only the window asked for');
 });
+
+test('team leave: a public holiday carries the name HR WORKS gives it, other hover text is no name', () => {
+  const client = new HRWorksClient({ url: 'https://ha.example.com', token: 't' });
+  const team = { employees: [{ id: 't1', rawName: 'Example, Alice', displayName: 'Alice Example' }], absences: [] };
+  client.mergeIntoCompanyCache(team);
+  client.mergeIntoCompanyCache({
+    employees: [{ id: 'c1', rawName: 'Example, Alice', displayName: 'Alice Example' }],
+    absences: [
+      { resourceId: 'c1', start: '2026-12-25T00:00:00', end: '2026-12-26T00:00:00', category: 'public holidays', tooltip: '1st Day of Christmas' },
+      { resourceId: 'c1', start: '2027-01-01T00:00:00', end: '2027-01-02T00:00:00', category: 'public holidays', tooltip: '' },
+      { resourceId: 'c1', start: '2026-12-21T00:00:00', end: '2026-12-23T00:00:00', category: 'Annual vacation', tooltip: '<b>Status:</b> Approved' },
+    ],
+  });
+  const { absences } = client.teamLeave(team, '2026-12-01', '2027-01-31');
+  assert.deepEqual(absences.map((a) => [a.startDate, a.category, a.holiday]), [
+    ['2026-12-21', 'Annual vacation', undefined],
+    ['2026-12-25', 'public holidays', '1st Day of Christmas'],
+    ['2027-01-01', 'public holidays', undefined],
+  ]);
+});

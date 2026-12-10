@@ -167,7 +167,7 @@ function dashboardSources({ jira: sharedJira, opsgenie: sharedOpsgenie, hrworks,
           };
         }
       : null,
-    // The HR WORKS team and its absences from today for four weeks (the Leave and Team leave cards).
+    // The HR WORKS team and its absences around today (the Leave and Team leave cards).
     leave: hrworks && (hrworks.token || hrworks.tokenFile)
       ? async () => {
           // The last team calendar, also an old one (it is saved across restarts), refreshed in the background.
@@ -180,10 +180,11 @@ function dashboardSources({ jira: sharedJira, opsgenie: sharedOpsgenie, hrworks,
           }
           if (!data) throw new Error('the HR WORKS team calendar is unavailable');
           const day = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' }).format(d);
-          const today = day(new Date());
-          const until = day(new Date(Date.now() + 28 * 24 * 60 * 60 * 1000));
+          // The Team leave card pages from eight weeks back to twelve weeks ahead of this week.
+          const from = day(new Date(Date.now() - 63 * 24 * 60 * 60 * 1000));
+          const until = day(new Date(Date.now() + 84 * 24 * 60 * 60 * 1000));
           // Who is in the team comes from the team calendar, their absences from everything HR WORKS answered.
-          return hrworks.teamLeave(data, today, until);
+          return hrworks.teamLeave(data, from, until);
         }
       : null,
     meetings: async () => {

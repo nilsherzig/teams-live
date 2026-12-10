@@ -683,7 +683,13 @@ test('the Team leave card: a row per team member over four weeks of weekdays, ab
     { name: 'Erin Example', category: 'Urlaub', startDate: '2026-11-24', endDate: '2026-11-27' },
     { name: 'Bob Example', category: 'Krankheit', startDate: '2026-12-01', endDate: '2026-12-01' },
   ] } };
-  const html = teamLeaveSection(leave, ctx);
+  const all = teamLeaveSection(leave, ctx);
+  const pages = all.split('<div class="tl-p" ').slice(1);
+  assert.deepEqual(pages.map((x) => x.match(/^data-tlp-page="(-?\d)"/)[1]), ['-2', '-1', '0', '1', '2'], 'eight weeks back to twelve ahead, a page per four weeks');
+  assert.match(all, /data-tlp-page="-1" aria-label="26 Oct – 20 Nov 2026"/, 'each page names its range');
+  assert.match(pages[1], /title="Dan Example: Urlaub \(2026-11-19 – 2026-11-30\)"/, 'an earlier page shows earlier leave');
+  assert.match(pages[3], /Nobody in the team is on leave in these four weeks\./);
+  const html = pages[2];
   assert.equal((html.match(/class="tl-d/g) || []).length, 20, 'Monday to Friday for four weeks');
   assert.match(html, /<span class="tl-d" title="Monday 23 November"><small>Nov<\/small>23<\/span>/, 'starts on this week\'s Monday');
   assert.equal((html.match(/<span class="tl-gap"><\/span>/g) || []).length, 3 * 5, 'a spacer between the weeks, in the header and each row');
@@ -699,26 +705,30 @@ test('the Team leave card: a row per team member over four weeks of weekdays, ab
   assert.match(teamLeaveSection({ pending: true }, ctx), /Reading HR WORKS/);
   assert.match(leaveSection(leave, ctx), /Erin Example/, 'the Leave card reads the same data');
   assert.doesNotMatch(leaveSection(leave, { ...ctx, now: Date.parse('2026-11-10T10:00:00Z') }), /Bob Example/, 'the Leave card shows this week only');
+  assert.doesNotMatch(leaveSection(leave, { ...ctx, now: Date.parse('2026-12-02T10:00:00Z') }), /Erin Example|Bob Example/, 'nor what has ended');
   assert.ok(dashboardPeople({ leave }).has('Alice Example'));
 });
 
 test('the Team leave card: touching entries are one bar, public holidays a hatched column with their name', () => {
   const ctx = { avatars: {}, now: Date.parse('2026-12-21T10:00:00Z'), timeZone: 'Europe/Berlin' };
-  const leave = { data: { team: ['Alice Example', 'Bob Example'], absences: [
+  const leave = { data: { team: ['Alice Example', 'Bob Example', 'Carol Example'], absences: [
     { name: 'Alice Example', category: 'Absent', startDate: '2026-12-21', endDate: '2026-12-21' },
     { name: 'Alice Example', category: 'Absent', startDate: '2026-12-22', endDate: '2026-12-24' },
-    { name: 'Alice Example', category: 'public holidays', startDate: '2026-12-25', endDate: '2026-12-25' },
-    { name: 'Bob Example', category: 'public holidays', startDate: '2026-12-25', endDate: '2026-12-25' },
+    { name: 'Alice Example', category: 'public holidays', startDate: '2026-12-25', endDate: '2026-12-25', holiday: '1st Day of Christmas' },
+    { name: 'Bob Example', category: 'public holidays', startDate: '2026-12-25', endDate: '2026-12-25', holiday: '1st Day of Christmas' },
     { name: 'Bob Example', category: 'public holidays', startDate: '2027-01-01', endDate: '2027-01-01' },
+    { name: 'Carol Example', category: 'Absent', startDate: '2026-12-23', endDate: '2026-12-25' },
+    { name: 'Carol Example', category: 'public holidays', startDate: '2026-12-25', endDate: '2026-12-25', holiday: '1st Day of Christmas' },
   ] } };
   const html = teamLeaveSection(leave, ctx);
-  assert.match(html, /<span class="tl-c ab ab-leave" style="grid-column:span 4" title="Alice Example: Absent \(2026-12-21 – 2026-12-24\)"><\/span><span class="tl-c hol" title="Christmas Day"><\/span>/, 'Monday to Thursday one bar, then the holiday');
-  assert.match(html, /class="tl-d hol" title="Friday 25 December · Christmas Day"/);
-  assert.match(html, /class="tl-d hol" title="Friday 1 January · New Year&#39;s Day"/);
+  assert.match(html, /<span class="tl-c ab ab-leave" style="grid-column:span 4" title="Alice Example: Absent \(2026-12-21 – 2026-12-24\)"><\/span><span class="tl-c hol" title="1st Day of Christmas"><\/span>/, 'Monday to Thursday one bar, then the holiday');
+  assert.match(html, /class="tl-d hol" title="Friday 25 December · 1st Day of Christmas"/, 'the name HR WORKS gives it');
+  assert.match(html, /class="tl-d hol" title="Friday 1 January · Public holiday"/, 'no name: just a public holiday');
+  assert.match(html, /<span class="tl-c ab ab-leave tl-o" style="grid-column:span 3" title="Carol Example: Absent[^"]*"><i><\/i><i><\/i><i class="hol" title="1st Day of Christmas"><\/i><\/span>/, 'a holiday in a leave is hatched over the bar');
   assert.doesNotMatch(html, /ab-leave[^>]*title="Bob Example/, 'a holiday is no leave');
   assert.match(html, /<i class="hol"><\/i>Public holiday/);
   assert.doesNotMatch(leaveSection(leave, ctx), /Bob Example/, 'the Leave card lists no holidays');
-  assert.match(absenceCalendar(leave.data.absences.filter((a) => a.name === 'Bob Example'), ctx.now), /class="hol" title="Christmas Day">25</);
+  assert.match(absenceCalendar(leave.data.absences.filter((a) => a.name === 'Bob Example'), ctx.now), /class="hol" title="1st Day of Christmas">25</);
 });
 
 test('after a restart the Leave card shows saved HR WORKS data at once, not "Reading HR WORKS"', async () => {
