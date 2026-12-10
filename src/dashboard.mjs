@@ -608,7 +608,7 @@ export function leaveSection(leave, ctx) {
   const today = new Date(ctx.now).toLocaleDateString('en-CA', { timeZone: ctx.timeZone || 'Europe/Berlin' });
   const week = new Date(ctx.now + 7 * 86_400_000).toLocaleDateString('en-CA', { timeZone: ctx.timeZone || 'Europe/Berlin' });
   // This week only (the source reads four weeks for the Team leave card); an older answer is a plain list.
-  const all = mergeAbsences(Array.isArray(leave.data) ? leave.data : leave.data?.absences || []).filter((ab) => ab.startDate <= week);
+  const all = mergeAbsences((Array.isArray(leave.data) ? leave.data : leave.data?.absences || []).filter((ab) => !isPublicHoliday(ab.category))).filter((ab) => ab.startDate <= week);
   const items = all.slice(0, 20);
   leave = { ...leave, data: all };
   if (!items.length) return wrap('<p class="note">Nobody on leave this week.</p>');
@@ -712,9 +712,40 @@ export function oncallSection(state, ctx) {
   return `${mine}${dutyRows.length ? peopleList(dutyRows, ctx, 'duty') : ''}`;
 }
 
+/** Whether an HR WORKS absence category is a public (bank) holiday: HR WORKS books one for every employee. */
+export function isPublicHoliday(category) {
+  return /public holiday|bank holiday|feiertag/i.test(String(category || ''));
+}
+
+/** Easter Sunday of a year (Gregorian computus), as a UTC date. */
+function easterSunday(year) {
+  const a = year % 19, b = Math.floor(year / 100), c = year % 100, d = Math.floor(b / 4), e = b % 4;
+  const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;
+  return Date.UTC(year, month - 1, day);
+}
+
+const FIXED_HOLIDAYS = {
+  '01-01': "New Year's Day", '01-06': 'Epiphany', '03-08': "International Women's Day", '05-01': 'Labour Day',
+  '08-15': 'Assumption Day', '10-03': 'German Unity Day', '10-31': 'Reformation Day', '11-01': "All Saints' Day",
+  '12-24': 'Christmas Eve', '12-25': 'Christmas Day', '12-26': 'Boxing Day', '12-31': "New Year's Eve",
+};
+const EASTER_HOLIDAYS = { '-2': 'Good Friday', 0: 'Easter Sunday', 1: 'Easter Monday', 39: 'Ascension Day', 49: 'Whit Sunday', 50: 'Whit Monday', 60: 'Corpus Christi' };
+
+/** The name of a German public holiday on a day (YYYY-MM-DD), else "Public holiday": HR WORKS does not name them. */
+export function holidayName(day) {
+  const fixed = FIXED_HOLIDAYS[String(day).slice(5, 10)];
+  if (fixed) return fixed;
+  const offset = Math.round((Date.parse(`${String(day).slice(0, 10)}T00:00:00Z`) - easterSunday(Number(String(day).slice(0, 4)))) / 86_400_000);
+  return EASTER_HOLIDAYS[offset] || 'Public holiday';
+}
+
 /**
  * The team's leave as one calendar: a row per team member (HR WORKS team), Monday to Friday for four weeks from
- * this week's Monday, absence days coloured by kind, today marked. People open the person panel.
+ * this week's Monday, absence days coloured by kind, today marked. People open the person panel. Public holidays
+ * are no leave: their column is hatched (for whoever has the holiday) and the header names it. Consecutive days of
+ * the same kind are one bar within a week, however many HR WORKS entries they come from.
  */
 export function teamLeaveSection(leave, ctx) {
   if (!leave || leave.off) return '<p class="empty">HR WORKS is not configured.</p>';
@@ -733,39 +764,61 @@ export function teamLeaveSection(leave, ctx) {
     if (d.getUTCDay() % 6 !== 0) days.push(d.toISOString().slice(0, 10));
   }
   const byName = new Map();
+  const holidaysOf = new Map();
+  const covers = (a, d) => a.startDate <= d && a.endDate >= d;
   for (const a of absences) {
+    if (isPublicHoliday(a.category)) {
+      if (!holidaysOf.has(a.name)) holidaysOf.set(a.name, new Set());
+      for (const d of days) if (covers(a, d)) holidaysOf.get(a.name).add(d);
+      continue;
+    }
     if (!byName.has(a.name)) byName.set(a.name, []);
     byName.get(a.name).push(a);
   }
+  const holidays = new Set(team.flatMap((n) => [...(holidaysOf.get(n) || [])]));
   const head = days.map((d, i) => {
     const date = new Date(`${d}T12:00:00Z`);
     const label = date.toLocaleDateString('en-GB', { day: 'numeric', timeZone: 'UTC' });
     const gap = i > 0 && i % 5 === 0 ? '<span class="tl-gap"></span>' : '';
-    return `${gap}<span class="tl-d${d === today ? ' today' : ''}" title="${escapeHtml(date.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }))}">${i % 5 === 0 ? `<small>${escapeHtml(date.toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' }))}</small>` : ''}${label}</span>`;
+    const weekday = date.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+    const cls = `${d === today ? ' today' : ''}${holidays.has(d) ? ' hol' : ''}`;
+    return `${gap}<span class="tl-d${cls}" title="${escapeHtml(holidays.has(d) ? `${weekday} · ${holidayName(d)}` : weekday)}">${i % 5 === 0 ? `<small>${escapeHtml(date.toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' }))}</small>` : ''}${label}</span>`;
   }).join('');
   const rows = team.slice(0, 40).map((name) => {
     const own = byName.get(name) || [];
-    // A run of days of the same absence is one bar, within a week: a leave over a weekend is a bar per week.
+    const hol = holidaysOf.get(name) || new Set();
+    const kindOn = (d) => {
+      const a = own.find((x) => covers(x, d));
+      return a ? absenceKind(a.category) : '';
+    };
+    // A run of days of the same kind is one bar, within a week (HR WORKS can split one leave into several entries,
+    // a half day for example): a leave over a weekend is a bar per week.
     let cells = '';
     for (let i = 0; i < days.length; ) {
       const gap = i > 0 && i % 5 === 0 ? '<span class="tl-gap"></span>' : '';
-      const a = own.find((x) => x.startDate <= days[i] && x.endDate >= days[i]);
-      if (!a) {
-        cells += `${gap}<span class="tl-c"></span>`;
+      const kind = kindOn(days[i]);
+      if (!kind) {
+        cells += hol.has(days[i]) ? `${gap}<span class="tl-c hol" title="${escapeHtml(holidayName(days[i]))}"></span>` : `${gap}<span class="tl-c"></span>`;
         i += 1;
         continue;
       }
       let j = i + 1;
-      while (j < days.length && j % 5 !== 0 && own.find((x) => x.startDate <= days[j] && x.endDate >= days[j]) === a) j += 1;
+      while (j < days.length && j % 5 !== 0 && kindOn(days[j]) === kind) j += 1;
       const columns = j - i;
-      const title = `${name}: ${a.category}${a.status ? `, ${a.status}` : ''} (${a.startDate === a.endDate ? a.startDate : `${a.startDate} – ${a.endDate}`})`;
-      cells += `${gap}<span class="tl-c ab ab-${absenceKind(a.category)}"${columns > 1 ? ` style="grid-column:span ${columns}"` : ''} title="${escapeHtml(title)}"></span>`;
+      const parts = own.filter((x) => days.slice(i, j).some((d) => covers(x, d)));
+      const from = parts.reduce((m, x) => (x.startDate < m ? x.startDate : m), parts[0].startDate);
+      const until = parts.reduce((m, x) => (x.endDate > m ? x.endDate : m), parts[0].endDate);
+      const what = [...new Set(parts.map((x) => `${x.category}${x.status ? `, ${x.status}` : ''}`))].join(' · ');
+      const title = `${name}: ${what} (${from === until ? from : `${from} – ${until}`})`;
+      cells += `${gap}<span class="tl-c ab ab-${kind}"${columns > 1 ? ` style="grid-column:span ${columns}"` : ''} title="${escapeHtml(title)}"></span>`;
       i = j;
     }
     return `<div class="tl-row${own.length ? '' : ' tl-here'}" data-key="${escapeHtml(`tl:${name}`)}"><span class="tl-n">${personRef(name, ctx.avatars)}</span>${cells}</div>`;
   }).join('');
-  const kinds = [...new Set(absences.map((a) => absenceKind(a.category)))];
-  const legend = kinds.map((k) => `<span><i class="ab-${k}"></i>${{ sick: 'Sick', home: 'Mobile work', leave: 'Leave' }[k]}</span>`).join('');
+  const kinds = [...new Set(absences.filter((a) => !isPublicHoliday(a.category)).map((a) => absenceKind(a.category)))];
+  const legend =
+    kinds.map((k) => `<span><i class="ab-${k}"></i>${{ sick: 'Sick', home: 'Mobile work', leave: 'Leave' }[k]}</span>`).join('') +
+    (holidays.size ? '<span><i class="hol"></i>Public holiday</span>' : '');
   const columns = days.map((d, i) => `${i > 0 && i % 5 === 0 ? '4px ' : ''}minmax(1.35rem,1fr)`).join(' ');
   return `<div class="tl"><div class="tl-grid" style="--day-cols:${columns}"><div class="tl-row tl-head"><span class="tl-n"></span>${head}</div>${rows}</div>${legend ? `<p class="cal-legend">${legend}</p>` : '<p class="note">Nobody in the team is on leave in the next four weeks.</p>'}</div>`;
 }
@@ -1248,7 +1301,12 @@ export function absenceCalendar(absences, now, timeZone = 'Europe/Berlin') {
   const today = new Date(now).toLocaleDateString('en-CA', { timeZone });
   const [y, m] = today.split('-').map(Number);
   const marks = new Map();
+  const hols = new Set();
   for (const a of list) {
+    if (isPublicHoliday(a.category)) {
+      for (let d = new Date(`${a.startDate}T12:00:00Z`); d.toISOString().slice(0, 10) <= a.endDate; d = new Date(d.getTime() + 86_400_000)) hols.add(d.toISOString().slice(0, 10));
+      continue;
+    }
     for (let d = new Date(`${a.startDate}T12:00:00Z`); d.toISOString().slice(0, 10) <= a.endDate; d = new Date(d.getTime() + 86_400_000)) {
       const key = d.toISOString().slice(0, 10);
       if (!marks.has(key)) marks.set(key, a);
@@ -1265,16 +1323,19 @@ export function absenceCalendar(absences, now, timeZone = 'Europe/Berlin') {
       if ((firstDay + d - 1) % 7 >= 5) continue;
       const key = `${year}-${String(mon).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
       const a = marks.get(key);
-      const cls = [a ? `ab ab-${absenceKind(a.category)}` : '', key === today ? 'today' : ''].filter(Boolean).join(' ');
-      const title = a ? `${a.category}${a.status ? `, ${a.status}` : ''} (${a.startDate === a.endDate ? a.startDate : `${a.startDate} – ${a.endDate}`})` : '';
+      const hol = !a && hols.has(key);
+      const cls = [a ? `ab ab-${absenceKind(a.category)}` : '', hol ? 'hol' : '', key === today ? 'today' : ''].filter(Boolean).join(' ');
+      const title = a ? `${a.category}${a.status ? `, ${a.status}` : ''} (${a.startDate === a.endDate ? a.startDate : `${a.startDate} – ${a.endDate}`})` : hol ? holidayName(key) : '';
       cells.push(`<span${cls ? ` class="${cls}"` : ''}${title ? ` title="${escapeHtml(title)}"` : ''}>${d}</span>`);
     }
     const name = first.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
     return `<div class="cal"><b>${escapeHtml(name)}</b><div class="cal-g">${['Mo', 'Tu', 'We', 'Th', 'Fr'].map((w) => `<i>${w}</i>`).join('')}${cells.join('')}</div></div>`;
   };
   const next = m === 12 ? [y + 1, 1] : [y, m + 1];
-  const kinds = [...new Set(list.map((a) => absenceKind(a.category)))];
-  const legend = kinds.map((k) => `<span><i class="ab-${k}"></i>${{ sick: 'Sick', home: 'Mobile work', leave: 'Leave' }[k]}</span>`).join('');
+  const kinds = [...new Set(list.filter((a) => !isPublicHoliday(a.category)).map((a) => absenceKind(a.category)))];
+  const legend =
+    kinds.map((k) => `<span><i class="ab-${k}"></i>${{ sick: 'Sick', home: 'Mobile work', leave: 'Leave' }[k]}</span>`).join('') +
+    (hols.size ? '<span><i class="hol"></i>Public holiday</span>' : '');
   return `<div class="cals">${month(y, m)}${month(...next)}</div>${legend ? `<p class="cal-legend">${legend}</p>` : '<p class="note">No absences this month or next.</p>'}`;
 }
 
@@ -1707,7 +1768,7 @@ export const DASHBOARD_CSS = [
   '.dtext{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.88rem;line-height:1.55;background:var(--subtle);border:1px solid var(--line);border-radius:6px;padding:.75rem .85rem}.drawer-body{scrollbar-width:none}.drawer-body::-webkit-scrollbar{display:none}.dsub{font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:1.1rem 0 .5rem}',
   '.dref{font:.82rem var(--mono);color:var(--muted)}a.dref:hover{color:var(--text)}.dlink{display:inline-flex;align-items:center;gap:.3rem}.dlink svg{width:14px;height:14px}.dlink .dlogo{width:16px;height:16px;flex:none}.who{display:inline-flex;align-items:center;margin-right:.6rem}.who .av{width:18px;height:18px}',
   '.pipe{display:inline-flex;gap:.4rem;align-items:center}.pipe-row{display:flex;flex-wrap:wrap;gap:.35rem .6rem;align-items:center}.stages{display:flex;flex-wrap:wrap;gap:.3rem}.stage{display:inline-flex;align-items:center;gap:.3rem;font-size:.78rem;border:1px solid var(--line);border-radius:999px;padding:.05rem .5rem .05rem .25rem;background:var(--subtle)}.appr-line{display:inline-flex;flex-wrap:wrap;gap:.5rem;align-items:center}',
-  '.dactions{margin:0 0 1rem}.dstate{display:inline-flex;flex-wrap:wrap;gap:.4rem;align-items:center}.appr-line [data-approve],.appr-line [data-merge],.appr-line .aacts{margin-left:auto}.aacts{display:inline-flex;gap:.4rem}@media (max-width:40rem){.al .aacts .bl{display:none}.al .aacts .btn{gap:0;padding-inline:.45rem}}.pref{display:inline-flex;align-items:center;gap:0;background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;cursor:pointer;text-align:left}.pref:hover>b,.pref:hover{text-decoration:underline;text-underline-offset:2px}.pref:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:4px}.pcard{display:flex;gap:.8rem;align-items:center;margin:.75rem 0 1rem}.pcard .av{width:48px;height:48px;flex:none;font-size:1rem}.pcard b{display:block;font-size:1.05rem}.pcard span{color:var(--muted);font-size:.85rem}.preach{display:flex;flex-wrap:wrap;gap:.4rem}.leave{padding:.75rem 1rem}.dmrs{list-style:none;margin:0 0 1rem;padding:0;display:flex;flex-direction:column;gap:.3rem}.dmr{display:flex;align-items:center;gap:.5rem;width:100%;min-width:0;font:inherit;font-size:.85rem;color:inherit;text-decoration:none;text-align:left;background:var(--subtle);border:1px solid var(--line);border-radius:6px;padding:.35rem .55rem;cursor:pointer}.dmr:hover{border-color:var(--line-strong)}.dmr code{font-size:.78rem;color:var(--muted);white-space:nowrap}.dmr .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dmr .di{flex:none;color:var(--muted)}.tl{padding:.75rem 1rem;overflow-x:auto}.tl-grid{--first:minmax(10rem,14rem);display:grid;grid-template-columns:var(--first) var(--day-cols);gap:5px 2px;min-width:max-content}.tl-row{display:contents}.tl-n{display:flex;align-items:center;font-size:.84rem;white-space:nowrap;overflow:hidden;padding-right:.5rem;position:sticky;left:0;z-index:1;background:var(--panel);box-shadow:-1rem 0 0 var(--panel),3px 0 0 var(--panel)}@media (max-width:40rem){.tl-grid{--first:2rem}.tl-n{padding-right:.25rem}.tl-n .pref{font-size:0}.tl-n .av{margin-right:0}}.tl-n .av{width:20px;height:20px;margin-right:.4rem}.tl-here .tl-n{color:var(--muted)}.tl-d{font-size:.7rem;color:var(--muted);text-align:center;font-variant-numeric:tabular-nums;align-self:end;line-height:1.2}.tl-d small{display:block;font-size:.62rem;text-transform:uppercase}.tl-d.today{color:var(--text);font-weight:700}.tl-c{height:1.75rem;border-radius:3px;background:var(--subtle)}.cals{display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));gap:1rem}.cal b{display:block;font-size:.82rem;margin:0 0 .35rem}.cal-g{display:grid;grid-template-columns:repeat(5,1fr);gap:2px;text-align:center;font-size:.75rem;font-variant-numeric:tabular-nums}.cal-g i{font-style:normal;color:var(--muted);font-size:.68rem;padding:.1rem 0}.cal-g span{padding:.22rem 0;border-radius:4px}.cal-g .today{outline:1.5px solid var(--focus);outline-offset:-1.5px}.cal-g .ab{color:#fff;font-weight:600;cursor:default}.ab-leave{background:var(--run)}.ab-sick{background:var(--closed)}.ab-home{background:var(--ok)}.cal-legend{display:flex;gap:1rem;margin:.6rem 0 0;font-size:.76rem;color:var(--muted)}.cal-legend span{display:inline-flex;align-items:center;gap:.35rem}.cal-legend i{width:9px;height:9px;border-radius:2px;display:inline-block}.myshift{display:flex;width:fit-content;max-width:calc(100% - 2rem);gap:.55rem;align-items:flex-start;margin:.75rem 1rem .25rem;padding:.55rem .7rem;border-radius:8px;background:var(--subtle);font-size:.86rem;line-height:1.5}.myshift .di{flex:none;margin-top:.15rem;color:var(--muted)}.myshift.now{background:var(--run-bg);color:var(--run)}.mpills{display:inline-flex;gap:.3rem;align-self:center}.mlist .none{display:none;padding:.75rem 1rem;color:var(--muted);font-size:.86rem}.dash[data-mtf=today] .mlist [data-md]:not([data-md=today]),.dash[data-mtf=tomorrow] .mlist [data-md]:not([data-md=tomorrow]){display:none}.dash[data-mtf=today] .mlist:not(:has(.mt[data-md=today])) .only-today,.dash[data-mtf=tomorrow] .mlist:not(:has(.mt[data-md=tomorrow])) .only-tomorrow{display:block}.llist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:.35rem}.llist li{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;font-size:.86rem}.llist li small{color:var(--muted)}.llist li.now small{color:var(--text)}.llist .av{width:20px;height:20px;margin-right:.4rem}.appr-line [data-approve]+[data-merge]{margin-left:0}.rich hr{border:0;border-top:1px solid var(--line);margin:.75rem 0}.mrrow[data-mr]{cursor:pointer}.mrrow[data-mr]:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}',
+  '.dactions{margin:0 0 1rem}.dstate{display:inline-flex;flex-wrap:wrap;gap:.4rem;align-items:center}.appr-line [data-approve],.appr-line [data-merge],.appr-line .aacts{margin-left:auto}.aacts{display:inline-flex;gap:.4rem}@media (max-width:40rem){.al .aacts .bl{display:none}.al .aacts .btn{gap:0;padding-inline:.45rem}}.pref{display:inline-flex;align-items:center;gap:0;background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;cursor:pointer;text-align:left}.pref:hover>b,.pref:hover{text-decoration:underline;text-underline-offset:2px}.pref:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:4px}.pcard{display:flex;gap:.8rem;align-items:center;margin:.75rem 0 1rem}.pcard .av{width:48px;height:48px;flex:none;font-size:1rem}.pcard b{display:block;font-size:1.05rem}.pcard span{color:var(--muted);font-size:.85rem}.preach{display:flex;flex-wrap:wrap;gap:.4rem}.leave{padding:.75rem 1rem}.dmrs{list-style:none;margin:0 0 1rem;padding:0;display:flex;flex-direction:column;gap:.3rem}.dmr{display:flex;align-items:center;gap:.5rem;width:100%;min-width:0;font:inherit;font-size:.85rem;color:inherit;text-decoration:none;text-align:left;background:var(--subtle);border:1px solid var(--line);border-radius:6px;padding:.35rem .55rem;cursor:pointer}.dmr:hover{border-color:var(--line-strong)}.dmr code{font-size:.78rem;color:var(--muted);white-space:nowrap}.dmr .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dmr .di{flex:none;color:var(--muted)}.tl{padding:.75rem 1rem;overflow-x:auto}.tl-grid{--first:minmax(10rem,14rem);display:grid;grid-template-columns:var(--first) var(--day-cols);gap:5px 2px;min-width:max-content}.tl-row{display:contents}.tl-n{display:flex;align-items:center;font-size:.84rem;white-space:nowrap;overflow:hidden;padding-right:.5rem;position:sticky;left:0;z-index:1;background:var(--panel);box-shadow:-1rem 0 0 var(--panel),3px 0 0 var(--panel)}@media (max-width:40rem){.tl-grid{--first:2rem}.tl-n{padding-right:.25rem}.tl-n .pref{font-size:0}.tl-n .av{margin-right:0}}.tl-n .av{width:20px;height:20px;margin-right:.4rem}.tl-here .tl-n{color:var(--muted)}.tl-d{font-size:.7rem;color:var(--muted);text-align:center;font-variant-numeric:tabular-nums;align-self:end;line-height:1.2}.tl-d small{display:block;font-size:.62rem;text-transform:uppercase}.tl-d.today{color:var(--text);font-weight:700}.tl-c{height:1.75rem;border-radius:3px;background:var(--subtle)}.cals{display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));gap:1rem}.cal b{display:block;font-size:.82rem;margin:0 0 .35rem}.cal-g{display:grid;grid-template-columns:repeat(5,1fr);gap:2px;text-align:center;font-size:.75rem;font-variant-numeric:tabular-nums}.cal-g i{font-style:normal;color:var(--muted);font-size:.68rem;padding:.1rem 0}.cal-g span{padding:.22rem 0;border-radius:4px}.cal-g .today{outline:1.5px solid var(--focus);outline-offset:-1.5px}.cal-g .ab{color:#fff;font-weight:600;cursor:default}.ab-leave{background:var(--run)}.tl-c.hol,.cal-legend i.hol,.cal-g .hol{background:repeating-linear-gradient(135deg,var(--line-strong) 0 2px,var(--subtle) 2px 6px)}.tl-d.hol{color:var(--closed);font-weight:600}.cal-g .hol{color:var(--closed)}.ab-sick{background:var(--closed)}.ab-home{background:var(--ok)}.cal-legend{display:flex;gap:1rem;margin:.6rem 0 0;font-size:.76rem;color:var(--muted)}.cal-legend span{display:inline-flex;align-items:center;gap:.35rem}.cal-legend i{width:9px;height:9px;border-radius:2px;display:inline-block}.myshift{display:flex;width:fit-content;max-width:calc(100% - 2rem);gap:.55rem;align-items:flex-start;margin:.75rem 1rem .25rem;padding:.55rem .7rem;border-radius:8px;background:var(--subtle);font-size:.86rem;line-height:1.5}.myshift .di{flex:none;margin-top:.15rem;color:var(--muted)}.myshift.now{background:var(--run-bg);color:var(--run)}.mpills{display:inline-flex;gap:.3rem;align-self:center}.mlist .none{display:none;padding:.75rem 1rem;color:var(--muted);font-size:.86rem}.dash[data-mtf=today] .mlist [data-md]:not([data-md=today]),.dash[data-mtf=tomorrow] .mlist [data-md]:not([data-md=tomorrow]){display:none}.dash[data-mtf=today] .mlist:not(:has(.mt[data-md=today])) .only-today,.dash[data-mtf=tomorrow] .mlist:not(:has(.mt[data-md=tomorrow])) .only-tomorrow{display:block}.llist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:.35rem}.llist li{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;font-size:.86rem}.llist li small{color:var(--muted)}.llist li.now small{color:var(--text)}.llist .av{width:20px;height:20px;margin-right:.4rem}.appr-line [data-approve]+[data-merge]{margin-left:0}.rich hr{border:0;border-top:1px solid var(--line);margin:.75rem 0}.mrrow[data-mr]{cursor:pointer}.mrrow[data-mr]:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}',
   '.dclamp.clipped .dtext{max-height:28rem;overflow:hidden;-webkit-mask-image:linear-gradient(#000 calc(100% - 4.5rem),transparent);mask-image:linear-gradient(#000 calc(100% - 4.5rem),transparent)}.dclamp .dmore{display:block;margin:.4rem auto 0;font:inherit;font-size:.82rem;color:var(--link,inherit);background:none;border:0;cursor:pointer;padding:.2rem .6rem}.dclamp .dmore:hover{text-decoration:underline}',
   '.dmrrow{display:flex;align-items:center;gap:.4rem}.dmrrow .dmr{flex:1;width:auto}.dmrrow .mr-ext{margin:0 .1rem}.dmr .pill{flex:none;min-width:4.4rem;justify-content:center;text-align:center}',
   '.mrst{flex:none;display:inline-grid;place-items:center;width:24px;height:24px;border-radius:6px}.mrst .gli{width:16px;height:16px}.mrst-ok{color:var(--ok);background:var(--ok-bg)}.mrst-merged{color:var(--merged);background:var(--merged-bg)}.mrst-bad{color:var(--closed);background:var(--closed-bg)}.mrst-draft,.mrst-idle{color:var(--draft);background:var(--draft-bg)}',

@@ -702,6 +702,25 @@ test('the Team leave card: a row per team member over four weeks of weekdays, ab
   assert.ok(dashboardPeople({ leave }).has('Alice Example'));
 });
 
+test('the Team leave card: touching entries are one bar, public holidays a hatched column with their name', () => {
+  const ctx = { avatars: {}, now: Date.parse('2026-12-21T10:00:00Z'), timeZone: 'Europe/Berlin' };
+  const leave = { data: { team: ['Alice Example', 'Bob Example'], absences: [
+    { name: 'Alice Example', category: 'Absent', startDate: '2026-12-21', endDate: '2026-12-21' },
+    { name: 'Alice Example', category: 'Absent', startDate: '2026-12-22', endDate: '2026-12-24' },
+    { name: 'Alice Example', category: 'public holidays', startDate: '2026-12-25', endDate: '2026-12-25' },
+    { name: 'Bob Example', category: 'public holidays', startDate: '2026-12-25', endDate: '2026-12-25' },
+    { name: 'Bob Example', category: 'public holidays', startDate: '2027-01-01', endDate: '2027-01-01' },
+  ] } };
+  const html = teamLeaveSection(leave, ctx);
+  assert.match(html, /<span class="tl-c ab ab-leave" style="grid-column:span 4" title="Alice Example: Absent \(2026-12-21 – 2026-12-24\)"><\/span><span class="tl-c hol" title="Christmas Day"><\/span>/, 'Monday to Thursday one bar, then the holiday');
+  assert.match(html, /class="tl-d hol" title="Friday 25 December · Christmas Day"/);
+  assert.match(html, /class="tl-d hol" title="Friday 1 January · New Year&#39;s Day"/);
+  assert.doesNotMatch(html, /ab-leave[^>]*title="Bob Example/, 'a holiday is no leave');
+  assert.match(html, /<i class="hol"><\/i>Public holiday/);
+  assert.doesNotMatch(leaveSection(leave, ctx), /Bob Example/, 'the Leave card lists no holidays');
+  assert.match(absenceCalendar(leave.data.absences.filter((a) => a.name === 'Bob Example'), ctx.now), /class="hol" title="Christmas Day">25</);
+});
+
 test('after a restart the Leave card shows saved HR WORKS data at once, not "Reading HR WORKS"', async () => {
   await withDashboard({ sources: { leave: async () => [{ name: 'Erin Example', category: 'Vacation', startDate: '2000-01-01', endDate: '2999-01-01' }] } }, async ({ base }) => {
     const { cookie } = await signIn(base);
