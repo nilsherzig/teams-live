@@ -9,6 +9,7 @@ import { routeIssueTrackers } from './issue-trackers.mjs';
 import { ConfluenceClient } from './confluence.mjs';
 import { OpsGenieClient, humanizeRecipient } from './opsgenie.mjs';
 import { OpsGenieNotifier } from './opsgenie-notify.mjs';
+import { MeetingNotifier } from './meeting-notify.mjs';
 import { GitHubClient } from './github.mjs';
 import { getCalendarView } from './teams.mjs';
 import { HRWorksClient } from './hrworks.mjs';
@@ -328,6 +329,7 @@ async function main() {
   let webhookReconciler = null;
   let approveServer = null;
   let opsgenieNotifier = null;
+  let meetingNotifier = null;
 
   const hrworks = new HRWorksClient({
     ...config.home_assistant,
@@ -371,6 +373,7 @@ async function main() {
     }
     webhookReconciler?.stop();
     opsgenieNotifier?.stop();
+    meetingNotifier?.stop();
     if (webhookServer) {
       await webhookServer.stop().catch((e) => log(`Error stopping webhook server: ${e.message}`));
     }
@@ -594,6 +597,23 @@ async function main() {
       log: (msg) => log(msg),
     });
     opsgenieNotifier.start();
+  }
+
+  // Meeting reminders: a card before each meeting of the calendar, kept up to date as it goes on (off by default).
+  if (config.meetings?.reminders?.enable) {
+    meetingNotifier = new MeetingNotifier({
+      config: config.meetings.reminders,
+      stateFile: config.gitlab?.state_dir ? path.join(config.gitlab.state_dir, 'meeting-notify.json') : null,
+      fetchMeetings: async ({ start, end }) => {
+        const res = await getCalendarView({ startDate: start.toISOString(), endDate: end.toISOString(), limit: 50 });
+        if (!res.ok) throw new Error(res.error?.message || 'calendar view failed');
+        return res.value?.meetings || [];
+      },
+      send: (conv, payload) => watcher.meetingNotice(conv, payload),
+      edit: (conv, messageId, payload) => watcher.meetingNotice(conv, payload, { messageId }),
+      log: (msg) => log(msg),
+    });
+    meetingNotifier.start();
   }
 
   // Startup announcement (self-chat only)

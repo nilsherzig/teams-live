@@ -1041,6 +1041,107 @@ export function buildOnCallHandoverCard(change, { avatars = {}, timeZone = 'Euro
   });
 }
 
+/** A clock time for a card in the configured time zone ("09:05"), '' for none. */
+export function cardClock(iso, timeZone = 'Europe/Berlin') {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return '';
+  try {
+    return new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hour12: false }).format(t);
+  } catch {
+    return new Date(t).toISOString().slice(11, 16);
+  }
+}
+
+/** A duration in minutes as "45 min", "1 h" or "1 h 30 min". */
+export function cardDuration(minutes) {
+  const m = Math.max(0, Math.round(minutes));
+  if (m < 60) return `${m} min`;
+  return m % 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m / 60} h`;
+}
+
+// The look of each phase of a meeting reminder: container, coloured state line.
+const MEETING_PHASES = {
+  soon: { style: 'accent', color: 'Accent' },
+  live: { style: 'good', color: 'Good' },
+  ended: { style: 'emphasis', color: 'Default' },
+  cancelled: { style: 'warning', color: 'Warning' },
+};
+
+/** The deep link of a Teams chat thread ("19:meeting_...@thread.v2"), '' for none. */
+export function teamsChatLink(threadId) {
+  const id = str(threadId);
+  return /^19:[^\s/?#]+$/.test(id) ? `https://teams.microsoft.com/l/chat/${encodeURIComponent(id)}/0` : '';
+}
+
+/**
+ * A meeting reminder (src/meeting-notify.mjs), edited in place as the meeting goes on: blue while it is coming up,
+ * green while it is live, grey once it ended, amber when it was cancelled. The start time sits large at the right of
+ * the header; under the title a coloured line says how long until it starts (or that it is live); then badges
+ * (Teams, series, tentative, organizer), the organizer with their picture, the room, and the Join and Chat buttons.
+ * `now` is when the card is drawn (for "in 5 min").
+ */
+export function buildMeetingCard(meeting, { phase = 'soon', now = Date.now(), timeZone = 'Europe/Berlin', avatars = {}, profiles = null, fallbackText } = {}) {
+  const look = MEETING_PHASES[phase] || MEETING_PHASES.soon;
+  const start = Date.parse(meeting.startTime);
+  const end = Date.parse(meeting.endTime);
+  const from = cardClock(meeting.startTime, timeZone);
+  const to = cardClock(meeting.endTime, timeZone);
+  const minutes = Number.isFinite(start) && Number.isFinite(end) ? (end - start) / 60_000 : null;
+  const day = (() => {
+    try {
+      return Number.isFinite(start) ? new Intl.DateTimeFormat('en-GB', { timeZone, weekday: 'short', day: 'numeric', month: 'short' }).format(start) : '';
+    } catch {
+      return '';
+    }
+  })();
+  const joinUrl = safeHttpUrl(meeting.joinUrl);
+  const chatUrl = teamsChatLink(meeting.threadId);
+  const online = Boolean(meeting.isOnlineMeeting || joinUrl);
+  const left = Number.isFinite(start) ? Math.max(0, Math.round((start - now) / 60_000)) : null;
+  const stateText = {
+    soon: left === null ? '⏰ Coming up' : left <= 0 ? '⏰ Starting now' : `⏰ Starts in ${cardDuration(left)}`,
+    live: `🔴 Live now${to ? ` · until ${to}` : ''}`,
+    ended: `✔️ Ended${to ? ` at ${to}` : ''}`,
+    cancelled: '🚫 Cancelled',
+  }[phase] || '⏰ Coming up';
+  const organizer = str(meeting.organizer?.name);
+  const location = str(meeting.location);
+  // Teams puts its own name in the location of an online meeting: that says nothing the badge does not.
+  const room = location && !/^microsoft teams/i.test(location) ? location : '';
+  const series = /occurrence|exception|seriesmaster/i.test(str(meeting.eventType));
+  const open = phase === 'soon' || phase === 'live';
+  const buttons = [
+    open && joinUrl ? { type: 'Action.OpenUrl', title: phase === 'live' ? '🎥 Join now' : '🎥 Join', url: joinUrl, style: 'positive' } : null,
+    chatUrl ? { type: 'Action.OpenUrl', title: '💬 Meeting chat', url: chatUrl } : null,
+  ].filter(Boolean);
+  const card = assembleCard({
+    service: 'calendar',
+    kind: phase === 'live' ? 'Meeting · live' : 'Meeting',
+    style: look.style,
+    title: str(meeting.subject) || '(No subject)',
+    titleUrl: open ? joinUrl : undefined,
+    titleSize: 'Large',
+    ref: from ? { text: from, url: open ? joinUrl : null } : null,
+    subtitle: [day, from && to ? `${from} – ${to}` : from, minutes !== null ? cardDuration(minutes) : ''].filter(Boolean).join(' · '),
+    badges: [
+      online ? { text: '🎥 Teams', style: 'accent', color: 'Accent' } : null,
+      series ? { text: '🔁 Series', style: 'emphasis' } : null,
+      meeting.myResponse === 'Tentative' ? { text: '❔ Tentative', style: 'warning', color: 'Warning' } : null,
+      meeting.isOrganizer ? { text: '👑 Yours', style: 'emphasis' } : null,
+    ],
+    facts: [
+      organizer && !meeting.isOrganizer ? personFact('Organizer', organizer, [organizer], avatars, '', null, false, [], profiles) : null,
+      room ? ['Where', `📍 ${room}`] : null,
+    ].filter(Boolean),
+    extraItems: buttons.length ? [{ type: 'ActionSet', spacing: 'Medium', actions: buttons }] : [],
+    fallbackText,
+  });
+  // The state line goes right under the subtitle, in the phase's colour.
+  const items = card.body[0].items;
+  items.splice(Math.min(3, items.length), 0, textBlock(stateText, { color: look.color, weight: 'Bolder', size: phase === 'live' ? 'Medium' : 'Default', spacing: 'Small' }));
+  return card;
+}
+
 /** Confluence page. */
 export function buildConfluencePageCard(page) {
   const space = page.spaceName ? `${page.spaceName}${page.spaceKey ? ` (${page.spaceKey})` : ''}` : page.spaceKey;

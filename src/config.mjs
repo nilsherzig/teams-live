@@ -603,6 +603,22 @@ export function loadConfig(configPath) {
     },
   };
 
+  // A reminder card in a chat before each meeting of the bot account's calendar (src/meeting-notify.mjs). Off by default.
+  const mr = fileConfig.meetings?.reminders || {};
+  const meetings = {
+    reminders: {
+      enable: mr.enable === true || process.env.MEETING_REMINDERS === '1',
+      conversation: getString(mr.conversation) || process.env.MEETING_REMINDERS_CONVERSATION || '48:notes',
+      lead_minutes: Number(mr.lead_minutes ?? 5),
+      interval_seconds: Number(mr.interval_seconds ?? 60),
+      include: Array.isArray(mr.include) ? mr.include.map(String) : [],
+      exclude: Array.isArray(mr.exclude) ? mr.exclude.map(String) : [],
+      skip_tentative: mr.skip_tentative === true,
+      online_only: mr.online_only === true,
+      live_updates: mr.live_updates !== false,
+    },
+  };
+
   const homeAssistant = {
     url: (getString(fileConfig.home_assistant?.url) || process.env.HASS_URL || 'https://ha.brkn.lol').replace(/\/+$/, ''),
     token_file: getNullableString(fileConfig.home_assistant?.token_file) || process.env.HASS_TOKEN_FILE || null,
@@ -642,6 +658,7 @@ export function loadConfig(configPath) {
     youtrack,
     confluence,
     opsgenie,
+    meetings,
     home_assistant: homeAssistant,
     // Only an explicitly configured Home Assistant URL is a base for the TV webhooks, never the built-in default.
     tv: normalizeTvConfig(fileConfig.tv, {

@@ -24,6 +24,7 @@ import {
   buildConfluencePageCard,
   buildJiraIssueCard,
   buildJobCard,
+  buildMeetingCard,
   buildMarkdownCard,
   buildMergeRequestCard,
   buildMrListCard,
@@ -169,6 +170,24 @@ add('handover-one', buildOnCallHandoverCard(handover, { avatars: AV }));
 add('handover-two', buildOnCallHandoverCard({ ...handover, now: [{ name: 'Carol Example' }, { name: 'Frank Example' }], before: [{ name: 'Dave Example' }, { name: 'Erin Example' }] }, { avatars: AV, scheduleUrl: `${OG}/schedule/whoIsOnCall` }));
 add('handover-long', buildOnCallHandoverCard({ ...handover, schedule: { label: 'Infrastructure and Site Reliability Engineering Follow-the-Sun Rotation' }, now: [{ name: LONG_NAME }, { name: 'Frank Example' }, { name: 'Grace Example' }], next: { name: LONG_NAME, start: '2026-12-15T07:00:00Z' } }, { avatars: AV, scheduleUrl: `${OG}/schedule/whoIsOnCall` }));
 add('handover-nobody', buildOnCallHandoverCard({ ...handover, now: [], before: [{ name: 'Dave Example' }], next: null }, { avatars: AV }));
+
+const meetingAt = Date.parse('2026-12-15T09:00:00Z');
+const demoMeeting = {
+  subject: 'Platform weekly sync',
+  startTime: '2026-12-15T09:00:00Z',
+  endTime: '2026-12-15T09:45:00Z',
+  organizer: { name: 'Alice Example', email: 'alice@example.com' },
+  isOnlineMeeting: true,
+  joinUrl: 'https://teams.microsoft.com/l/meetup-join/example',
+  threadId: '19:meeting_example@thread.v2',
+  myResponse: 'Accepted',
+  eventType: 'Occurrence',
+};
+add('meeting-soon', buildMeetingCard(demoMeeting, { phase: 'soon', now: meetingAt - 5 * 60_000, avatars: AV }));
+add('meeting-live', buildMeetingCard(demoMeeting, { phase: 'live', now: meetingAt + 60_000, avatars: AV }));
+add('meeting-ended', buildMeetingCard(demoMeeting, { phase: 'ended', avatars: AV }));
+add('meeting-cancelled', buildMeetingCard({ ...demoMeeting, myResponse: 'Tentative' }, { phase: 'cancelled', avatars: AV }));
+add('meeting-room-long', buildMeetingCard({ ...demoMeeting, subject: LONG_TITLE, isOnlineMeeting: false, joinUrl: '', threadId: '', location: 'Building B, 3rd floor, Conference room Example (large)', organizer: { name: LONG_NAME }, eventType: 'Single' }, { phase: 'soon', now: meetingAt - 3 * 60_000, avatars: AV }));
 
 // ---------------------------------------------------------------- code previews
 const codeLines = (start, texts, requested = []) => texts.map((text, i) => ({ n: start + i, text, ...(requested.includes(start + i) ? { requested: true } : {}) }));

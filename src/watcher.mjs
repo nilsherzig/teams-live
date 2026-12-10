@@ -49,6 +49,10 @@ import {
   buildOpsGenieAlertCard,
   buildOpsGenieNoticeCard,
   buildOnCallHandoverCard,
+  buildMeetingCard,
+  cardClock,
+  cardDuration,
+  teamsChatLink,
   cardTime,
   buildConfluencePageCard,
   buildCodePreviewCard,
@@ -3746,6 +3750,49 @@ export class MergeRequestWatcher {
       }
       message = this.richMessage(text, () => buildOnCallHandoverCard(change, { avatars, timeZone, scheduleUrl, fallbackText: text }));
     }
+    if (messageId) {
+      const r = await editOriginalMessage(conversationId, messageId, '', message);
+      return Boolean(r?.ok);
+    }
+    const r = await sendDirectMessage(conversationId, message);
+    if (!r?.ok) return null;
+    const id = r.value?.timestamp ?? r.value?.messageId;
+    return id ? String(id) : null;
+  }
+
+  /**
+   * A meeting reminder (src/meeting-notify.mjs) as a card: `{meeting, phase}` with phase soon, live, ended or
+   * cancelled. Sends it, answering the server message id (null on failure), or with `messageId` edits that message
+   * in place, answering whether it worked.
+   */
+  async meetingNotice(conversationId, { meeting, phase = 'soon' }, { messageId = null } = {}) {
+    const timeZone = this.config.gitlab?.approve?.dashboard?.time_zone || 'Europe/Berlin';
+    const now = Date.now();
+    const from = cardClock(meeting.startTime, timeZone);
+    const to = cardClock(meeting.endTime, timeZone);
+    const left = Math.round((Date.parse(meeting.startTime) - now) / 60_000);
+    const state = {
+      soon: Number.isFinite(left) && left > 0 ? `⏰ starts in ${cardDuration(left)}` : '⏰ starting now',
+      live: '🔴 live now',
+      ended: '✔️ ended',
+      cancelled: '🚫 cancelled',
+    }[phase] || '';
+    const open = phase === 'soon' || phase === 'live';
+    const chat = teamsChatLink(meeting.threadId);
+    const text =
+      `📅 **${meeting.subject || '(No subject)'}** ${state}` +
+      `\n\n🕒 ${from}${to ? ` – ${to}` : ''}` +
+      (meeting.organizer?.name && !meeting.isOrganizer ? ` · 👤 ${meeting.organizer.name}` : '') +
+      (open && meeting.joinUrl ? `\n\n🎥 [Join](${meeting.joinUrl})` : '') +
+      (chat ? `${open && meeting.joinUrl ? ' · ' : '\n\n'}💬 [Meeting chat](${chat})` : '');
+    const organizer = meeting.isOrganizer ? '' : meeting.organizer?.name || '';
+    let avatars = {};
+    if (organizer && this.richMessages && this.avatarService && !this.suppressAvatars) {
+      avatars = await this.avatarService.avatarsFor([{ name: organizer, email: meeting.organizer?.email || undefined }]).catch(() => ({}));
+      if (!isImageDataUri(avatars[organizer])) avatars[organizer] = fallbackAvatar(organizer);
+    }
+    const profiles = organizer ? this.cardProfiles({ owner: organizer }) : null;
+    const message = this.richMessage(text, () => buildMeetingCard(meeting, { phase, now, timeZone, avatars, profiles, fallbackText: text }));
     if (messageId) {
       const r = await editOriginalMessage(conversationId, messageId, '', message);
       return Boolean(r?.ok);

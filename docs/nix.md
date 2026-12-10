@@ -162,6 +162,7 @@ All keys are optional. Defaults are in [`src/config.mjs`](../src/config.mjs).
 | `opsgenie.notify.alerts` | Cards for new alerts in a chat, off by default; see [OpsGenie notices](#opsgenie-notices). |
 | `opsgenie.notify.oncall` | A handover card in a chat when someone else goes on call, off by default; see [OpsGenie notices](#opsgenie-notices). |
 | `opsgenie.on_call_key_url`, `.support_key_url` | Where a dashboard visitor creates their own API key for each team (linked from Settings, next to the key fields). Without them the links go to OpsGenie's documentation. |
+| `meetings.reminders` | A reminder card in a chat before each meeting, off by default; see [Meeting reminders](#meeting-reminders). |
 | `home_assistant.url`, `.token_file` | Home Assistant with the HR WORKS integration, for `/whereis`. |
 | `home_assistant.hrworks_batch_size` | Organizational units per HR WORKS request when prefetching the company (4). Keep each request under the proxy timeout. |
 | `tv.timezone`, `.cache_ttl_seconds` | `/tv program`: time zone for the times shown (`Europe/Berlin`) and how long a programme lookup is cached (300). |
@@ -258,6 +259,33 @@ opsgenie.notify = {
   nothing, and neither does a gap with nobody on duty (a business-hours schedule at night).
 - The first poll only records what is open and who is on duty: nothing already there is announced. The state is
   kept in `opsgenie-notify.json` in the state directory, so a restart repeats nothing.
+
+### Meeting reminders
+
+A card in a chat a few minutes before each meeting of the bot account's calendar (needs `teams.rich_messages` for
+the card; without it a plain message is sent):
+
+```nix
+meetings.reminders = {
+  enable = true;
+  conversation = "48:notes";   # default: the Notes self-chat
+  lead_minutes = 5;            # how long before the start (default 5)
+  exclude = [ "^focus" ];      # subject patterns (case-insensitive regular expressions) to skip
+  include = [ ];               # when set, only subjects matching one of these
+  skip_tentative = false;      # also skip meetings answered "tentative"
+  online_only = false;         # only Teams meetings
+  live_updates = true;         # edit the card when the meeting starts, ends or is cancelled
+  interval_seconds = 60;
+};
+```
+
+- The card shows the subject, the start time large in the header, day, time span and duration, a coloured line
+  with how long until it starts, badges (Teams, series, tentative, your own meeting), the organizer with their
+  picture, the room, and **Join** and **Meeting chat** buttons.
+- With `live_updates` the card is edited in place: green and "Live now" when the meeting starts, grey once it ended
+  (the Join button goes), amber when it disappears from the calendar before it started (cancelled).
+- Declined meetings never get a reminder; a meeting that started more than two minutes ago is not announced late.
+  The state is kept in `meeting-notify.json` in the state directory, so a restart repeats nothing.
 
 ## GitLab webhook
 
