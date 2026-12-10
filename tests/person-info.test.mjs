@@ -42,15 +42,16 @@ test('person absence: read offline from HR WORKS for every panel; pending until 
   assert.equal(await away({ found: false }), null);
 });
 
-test('person absence: the days for the calendar, from two weeks back to three months ahead', async () => {
+test('person absence: the days for the calendar, from nine weeks back to twelve ahead, holidays with their name', async () => {
   const day = (offset) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
   const all = [
-    { start: `${day(-60)}T00:00:00`, end: `${day(-50)}T00:00:00`, category: 'Old' },
+    { start: `${day(-80)}T00:00:00`, end: `${day(-70)}T00:00:00`, category: 'Old' },
     { start: `${day(-1)}T00:00:00`, end: `${day(3)}T00:00:00`, category: 'Vacation' },
-    { start: `${day(200)}T00:00:00`, end: `${day(201)}T00:00:00`, category: 'Far' },
+    { start: `${day(100)}T00:00:00`, end: `${day(101)}T00:00:00`, category: 'Far' },
+    { start: `${day(5)}T00:00:00`, end: `${day(6)}T00:00:00`, category: 'public holidays', tooltip: '1st Day of Christmas' },
   ];
   const r = await absenceOf({ findPersonAbsence: async () => ({ absence: { category: 'Vacation' }, allAbsences: all }) })({ found: true, directory: {} });
-  assert.deepEqual(r.days.map((d) => d.category), ['Vacation']);
+  assert.deepEqual(r.days.map((d) => [d.category, d.holiday]), [['Vacation', undefined], ['public holidays', '1st Day of Christmas']]);
   assert.equal(r.days[0].startDate, day(-1));
   assert.equal(r.days[0].endDate, day(2), 'an all-day end at midnight is the day before');
 });

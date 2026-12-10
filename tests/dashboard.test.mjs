@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import { ApproveServer } from '../src/approve.mjs';
 import { liveScript } from '../src/approve-page.mjs';
 import { BATCH_APPROVAL_SCRIPT } from '../src/batch-approval-page.mjs';
-import { DEFAULT_LAYOUT, dailySection, dashboardBody, alertDetail, diffsSection, issueDetail, DASHBOARD_CSS, absenceCalendar, mergeAbsences, teamLeaveSection, dashboardPeople, leaveSection, linkify, oncallSection, mergeButton, personDetail, personRef, mrDetail, sprintSection, NOTIFY_DEFAULTS, NOTIFY_KINDS, normalizeNotifySettings, wantsEvent, alertsSection, dashboardScript, defaultFilter, jiraWikiToHtml, issueStatusTone, markdownToHtml, isBotMr, meetingsSection, mrFilters, mrsSection, normalizeMr, notifyEvents, serviceWorkerScript, settingsSection, statsSection, webLink } from '../src/dashboard.mjs';
+import { DEFAULT_LAYOUT, peopleSection, dailySection, dashboardBody, alertDetail, diffsSection, issueDetail, DASHBOARD_CSS, mergeAbsences, teamLeaveSection, dashboardPeople, leaveSection, linkify, oncallSection, mergeButton, personDetail, personRef, mrDetail, sprintSection, NOTIFY_DEFAULTS, NOTIFY_KINDS, normalizeNotifySettings, wantsEvent, alertsSection, dashboardScript, defaultFilter, jiraWikiToHtml, issueStatusTone, markdownToHtml, isBotMr, meetingsSection, mrFilters, mrsSection, normalizeMr, notifyEvents, serviceWorkerScript, settingsSection, statsSection, webLink } from '../src/dashboard.mjs';
 
 // The signed-in dashboard: GitLab sign-in without a card link, only for members of the configured group,
 // merge requests read with the visitor's token, the bot's sources shown next to them, inline approvals sent once.
@@ -642,23 +642,44 @@ test('offline mode: a 5xx from the server (a restart behind the proxy) serves th
   assert.match(dashboardScript('/dashboard'), /net\(!nc&&r\.status<500\)/, 'the page shows the offline bar for a 5xx');
 });
 
-test('the person panel shows this and next month with absence days marked by kind', () => {
+test('the person panel shows their absences like the Team leave card, with its own arrows', () => {
   const now = Date.parse('2026-11-25T10:00:00Z');
-  const html = absenceCalendar([
+  const days = [
     { startDate: '2026-11-19', endDate: '2026-11-30', category: 'Absent', status: 'approved' },
     { startDate: '2026-12-03', endDate: '2026-12-03', category: 'Krankheit' },
-  ], now, 'Europe/Berlin');
-  assert.match(html, /<b>November 2026<\/b>[\s\S]*<b>December 2026<\/b>/);
-  assert.match(html, /<span class="ab ab-leave today" title="Absent, approved \(2026-11-19 – 2026-11-30\)">25<\/span>/);
-  assert.match(html, /<span class="ab ab-sick" title="Krankheit \(2026-12-03\)">3<\/span>/);
-  assert.equal((html.match(/class="ab ab-leave/g) || []).length, 8, 'every weekday of the absence');
-  assert.doesNotMatch(html, /<i>Sa<\/i>|<i>Su<\/i>/, 'no weekend columns');
-  assert.doesNotMatch(html.split('December')[0], />28<\/span>|>29<\/span>/, 'Saturday 28 and Sunday 29 November are left out');
-  assert.match(html, /<i class="ab-leave"><\/i>Leave<\/span><span><i class="ab-sick"><\/i>Sick/);
-  assert.match(absenceCalendar([], now), /No absences this month or next/);
-  const panel = personDetail({ found: true, name: 'Dan', absence: { state: 'away', current: { category: 'Absent' }, days: [{ startDate: '2026-11-19', endDate: '2026-11-30', category: 'Absent' }] } }, { avatars: {}, now, timeZone: 'Europe/Berlin' }).html;
-  assert.match(panel, /<h3 class="dsub">Absences<\/h3><div class="cals">/);
+    { startDate: '2026-12-25', endDate: '2026-12-25', category: 'public holidays', holiday: '1st Day of Christmas' },
+    { startDate: '2026-12-21', endDate: '2026-12-25', category: 'Annual vacation' },
+  ];
+  const panel = personDetail({ found: true, name: 'Dan Example', absence: { state: 'away', current: { category: 'Absent' }, days } }, { avatars: {}, now, timeZone: 'Europe/Berlin' }).html;
+  assert.match(panel, /<h3 class="dsub">Absences<\/h3><div class="tl tl-solo" data-tlp-box><div class="tlnav tl-bar"><small class="tlr" data-tlp-label>23 Nov – 18 Dec 2026<\/small><button[^>]*data-tlp-step="-1"[\s\S]*data-tlp-step="0" title="Back to this week" disabled>/, 'its own arrows, on this week');
+  assert.equal((panel.match(/<div class="tl-p" data-tlp-page=/g) || []).length, 5);
+  assert.equal((panel.match(/data-key="tl:Dan Example"/g) || []).length, 5, 'one row, on every page');
+  assert.match(panel, /<span class="tl-c ab ab-leave" style="grid-column:span 5" title="Dan Example: Absent, approved \(2026-11-19 – 2026-11-30\)"><\/span>/, 'a bar like on the card');
+  assert.match(panel, /<span class="tl-c ab ab-sick" title="Dan Example: Krankheit \(2026-12-03\)"><\/span>/);
+  assert.match(panel, /<span class="tl-c ab ab-leave tl-o" style="grid-column:span 5"[^>]*><i><\/i><i><\/i><i><\/i><i><\/i><i class="hol" title="1st Day of Christmas"><\/i><\/span>/, 'a holiday in the leave stays hatched');
+  assert.match(personDetail({ found: true, name: 'Dan Example', absence: { state: 'present', days: [] } }, { avatars: {}, now, timeZone: 'Europe/Berlin' }).html, /No absences in these four weeks\./);
+  assert.match(dashboardScript('/dashboard'), /tlp\(\+tb\.getAttribute\('data-tlp-step'\),tb\.closest\('\[data-tlp-box\]'\)\)/, 'the panel arrows page the panel only');
+  assert.match(DASHBOARD_CSS, /\[data-tlp-box\]\[data-tlp="-1"\]>\.tl-p\[data-tlp-page="-1"\]/);
+  assert.match(DASHBOARD_CSS, /\.dash\[data-tlp="1"\] \.tl:not\(\[data-tlp-box\]\)>\.tl-p\[data-tlp-page="1"\]/, 'the card arrows leave an open panel alone');
   assert.match(dashboardScript('/dashboard'), /\.alist \[data-alert\][\s\S]*\.plist \[data-person\]/, 'alerts and people are prefetched when idle');
+});
+
+test('the palette lists the people of the dashboard with where they are; whereis and other short commands narrow it', () => {
+  const ctx = { avatars: {}, now: Date.parse('2026-12-22T10:00:00Z'), timeZone: 'Europe/Berlin' };
+  const data = { leave: { data: { team: ['Alice Example', 'Bob Example', 'Carol Example'], absences: [
+    { name: 'Alice Example', category: 'Annual vacation', startDate: '2026-12-21', endDate: '2026-12-31' },
+    { name: 'Bob Example', category: 'Absent', startDate: '2027-01-04', endDate: '2027-01-05' },
+    { name: 'Carol Example', category: 'Absent', startDate: '2026-12-01', endDate: '2026-12-02' },
+  ] } }, meetings: { data: [{ subject: 'Sync', startTime: '2026-12-22T12:00:00Z', endTime: '2026-12-22T12:30:00Z', organizer: 'Dan Example' }] } };
+  const html = peopleSection(data, ctx);
+  assert.match(html, /<li data-pp="Alice Example" data-where="Annual vacation until [^"]+" data-away="1"><\/li>/);
+  assert.match(html, /<li data-pp="Bob Example" data-where="Present · next: Absent [^"]+"><\/li>/);
+  assert.match(html, /<li data-pp="Carol Example" data-where="Present"><\/li>/, 'what has ended is no note');
+  assert.match(html, /<li data-pp="Dan Example" data-where=""><\/li>/, 'outside the team: no note until opened');
+  const script = dashboardScript('/dashboard');
+  assert.match(script, /\[data-sec-body="people"\] \[data-pp\][\s\S]*g:'People'/, 'a People group');
+  assert.match(script, /var PCMD=\{whereis:\['People'\]/, 'whereis lists the people');
+  assert.match(script, /mrs:\['Merge requests'\]/);
 });
 
 test('after the dashboard data loads, the people it shows are looked up in the background', async () => {
@@ -728,7 +749,6 @@ test('the Team leave card: touching entries are one bar, public holidays a hatch
   assert.doesNotMatch(html, /ab-leave[^>]*title="Bob Example/, 'a holiday is no leave');
   assert.match(html, /<i class="hol"><\/i>Public holiday/);
   assert.doesNotMatch(leaveSection(leave, ctx), /Bob Example/, 'the Leave card lists no holidays');
-  assert.match(absenceCalendar(leave.data.absences.filter((a) => a.name === 'Bob Example'), ctx.now), /class="hol" title="1st Day of Christmas">25</);
 });
 
 test('after a restart the Leave card shows saved HR WORKS data at once, not "Reading HR WORKS"', async () => {

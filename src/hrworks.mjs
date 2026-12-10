@@ -31,6 +31,13 @@ export function summarizeErrorBody(text) {
   return flat.length > 200 ? `${flat.slice(0, 200)}…` : flat;
 }
 
+/** A public holiday's name: its hover text in HR WORKS ("1st Day of Christmas"), or '' (no holiday, or no name). */
+export function holidayName(ab) {
+  if (!/public holiday|bank holiday|feiertag/i.test(String(ab?.category || ''))) return '';
+  const note = String(ab?.tooltip || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  return note && !/status:/i.test(note) ? note.slice(0, 80) : '';
+}
+
 export class HRWorksClient {
   constructor(config = {}) {
     this.url = (config.url || 'https://ha.brkn.lol').replace(/\/+$/, '');
@@ -492,9 +499,8 @@ export class HRWorksClient {
       for (const ab of own) {
         const { start, end } = getInclusiveDateRange(ab.start, ab.end);
         const entry = { name: member.displayName, category: ab.category || 'Leave', startDate: start, endDate: end, status: ab.status || '' };
-        // A public holiday's name is its hover text in HR WORKS ("1st Day of Christmas").
-        const note = String(ab.tooltip || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-        if (note && /public holiday|bank holiday|feiertag/i.test(entry.category) && !/status:/i.test(note)) entry.holiday = note.slice(0, 80);
+        const holiday = holidayName(ab);
+        if (holiday) entry.holiday = holiday;
         const key = `${entry.name}|${start}|${end}|${entry.category}`;
         if (!start || end < from || start > until || seen.has(key)) continue;
         seen.add(key);
