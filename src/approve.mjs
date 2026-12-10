@@ -1754,7 +1754,9 @@ export class ApproveServer {
       if (!session) return this.json(res, 401, {});
       try {
         return this.json(res, 200, await this.dashboardPayload(session), { 'X-TL-Offline': '1' });
-      } catch {
+      } catch (err) {
+        // The page shows this as "the server cannot be reached": say why here.
+        log(`Dashboard data for ${session.user.username} failed: ${err.stack || err.message}`);
         return this.json(res, 502, {});
       }
     }

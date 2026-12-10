@@ -639,7 +639,11 @@ test('offline mode: a 5xx from the server (a restart behind the proxy) serves th
   assert.equal(none.status, 502, 'nothing saved: the error goes through');
   answer = () => new Response('<p>new</p>', { status: 200, headers: { 'X-TL-Offline': '1' } });
   assert.equal(await (await run('/dashboard')).text(), '<p>new</p>');
-  assert.match(dashboardScript('/dashboard'), /net\(!nc&&r\.status<500\)/, 'the page shows the offline bar for a 5xx');
+  const script = dashboardScript('/dashboard');
+  assert.match(script, /net\(!nc&&r\.status<500,nc\?'the saved copy \(the server did not answer\)':'HTTP '\+r\.status\)/, 'the page shows the offline bar for a 5xx, and says why');
+  assert.match(script, /addEventListener\('beforeunload',function\(\)\{leaving=true\}\)/, 'a refresh a reload cancels is no outage');
+  assert.match(script, /function\(e\)\{if\(!leaving\)net\(false,'no answer: '/);
+  assert.match(script, /\.catch\(function\(err\)\{d\.setAttribute\('data-refresh-error',/, 'a script error while applying the data is noted on the page, not shown as offline');
 });
 
 test('the person panel shows their absences like the Team leave card, with its own arrows', () => {
