@@ -12,6 +12,7 @@ import { addReaction as mcpAddReaction, removeReaction as mcpRemoveReaction } fr
 import { getCalendarView as mcpGetCalendarView } from 'msteams-mcp/dist/api/calendar-api.js';
 import { requireSkypeSpacesAuth, requireMessageAuthWithConfig } from 'msteams-mcp/dist/utils/auth-guards.js';
 import { httpRequest } from 'msteams-mcp/dist/utils/http.js';
+import { getSkypeAuthHeaders } from 'msteams-mcp/dist/utils/api-config.js';
 import { markdownToTeamsHtml } from 'msteams-mcp/dist/utils/parsers-markdown.js';
 import { buildReplyCard, splitMarkdownForCards, stripMentionMarkup, MAX_CARD_BYTES } from './cards.mjs';
 import { refreshTokensViaHttp } from 'msteams-mcp/dist/auth/token-refresh-http.js';
@@ -162,6 +163,30 @@ export async function resolveProfiles(mris) {
   if (!res.ok && (await attemptTokenRefreshOnAuthError(res))) {
     res = await mcpResolveProfiles(mris);
   }
+  return res;
+}
+
+/**
+ * The members of a chat thread (for a meeting chat: who is invited), as `[{mri, role, meetingRole}]`. Read-only;
+ * test runs never reach Teams.
+ */
+export async function getThreadMembers(threadId) {
+  const refused = refuseLiveReadInTests('getThreadMembers');
+  if (refused) return refused;
+  const read = async () => {
+    const authRes = requireMessageAuthWithConfig();
+    if (!authRes.ok) return authRes;
+    const { auth, region, baseUrl } = authRes.value;
+    const url = `${baseUrl}/api/chatsvc/${region}/v1/threads/${encodeURIComponent(threadId)}?view=msnp24Equivalent`;
+    const res = await httpRequest(url, { method: 'GET', headers: getSkypeAuthHeaders(auth.skypeToken, auth.authToken, baseUrl) });
+    if (!res.ok) return res;
+    const members = (res.value?.data?.members || [])
+      .filter((m) => m?.id && !m.hidden)
+      .map((m) => ({ mri: String(m.id), role: String(m.role || ''), meetingRole: String(m.meetingRole || '') }));
+    return { ok: true, value: members };
+  };
+  let res = await read();
+  if (!res.ok && (await attemptTokenRefreshOnAuthError(res))) res = await read();
   return res;
 }
 

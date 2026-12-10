@@ -15,6 +15,9 @@ import path from 'node:path';
  * Sending is the caller's business, as for the OpsGenie notices: `send(conversation, {meeting, phase})` answers
  * the server message id (or null), `edit(conversation, messageId, {meeting, phase})` answers whether it worked.
  * `fetchMeetings({start, end})` answers the meetings overlapping the window (see main.mjs) or throws.
+ * `fetchAttendees(meeting, max)` (optional) answers `{total, people: [{name, email}]}`: who else is invited, the
+ * organizer and the bot account left out, at most `max` of them by name. It is asked once, when the reminder is
+ * sent; the card keeps that list through its edits.
  */
 
 const GRACE_MS = 2 * 60 * 1000;
@@ -67,8 +70,9 @@ function slim(m) {
 }
 
 export class MeetingNotifier {
-  constructor({ fetchMeetings, stateFile = null, config = {}, send, edit, log = () => {}, now = () => Date.now() }) {
+  constructor({ fetchMeetings, fetchAttendees = null, stateFile = null, config = {}, send, edit, log = () => {}, now = () => Date.now() }) {
     this.fetchMeetings = fetchMeetings;
+    this.fetchAttendees = fetchAttendees;
     this.stateFile = stateFile;
     this.cfg = {
       enable: config.enable === true,
@@ -80,6 +84,8 @@ export class MeetingNotifier {
       skipTentative: config.skip_tentative === true,
       onlineOnly: config.online_only === true,
       liveUpdates: config.live_updates !== false,
+      attendees: config.attendees !== false,
+      maxAttendees: Math.max(1, Math.min(20, Number(config.max_attendees) || 8)),
     };
     this.send = send;
     this.edit = edit;
@@ -177,9 +183,10 @@ export class MeetingNotifier {
       if (!this.wanted(raw)) continue;
       const meeting = slim(raw);
       const phase = meetingPhase(meeting, now);
-      tracked[key] = { meeting, phase, conv: this.cfg.conversation, msg: null, at: now };
+      const attendees = this.cfg.attendees && this.fetchAttendees ? await this.fetchAttendees(meeting, this.cfg.maxAttendees).catch(() => null) : null;
+      tracked[key] = { meeting, attendees, phase, conv: this.cfg.conversation, msg: null, at: now };
       dirty = true;
-      const msg = await this.send(this.cfg.conversation, { meeting, phase }).catch((err) => {
+      const msg = await this.send(this.cfg.conversation, { meeting: { ...meeting, attendees }, phase }).catch((err) => {
         this.log(`Meeting reminder for "${meeting.subject}" failed: ${err.message}`);
         return null;
       });
@@ -219,7 +226,7 @@ export class MeetingNotifier {
   }
 
   async refresh(t, phase) {
-    const ok = await this.edit(t.conv || this.cfg.conversation, t.msg, { meeting: t.meeting, phase }).catch(() => false);
+    const ok = await this.edit(t.conv || this.cfg.conversation, t.msg, { meeting: { ...t.meeting, attendees: t.attendees || null }, phase }).catch(() => false);
     if (!ok) this.log(`Meeting card for "${t.meeting.subject}" could not be updated`);
   }
 }

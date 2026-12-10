@@ -1077,7 +1077,8 @@ export function teamsChatLink(threadId) {
  * A meeting reminder (src/meeting-notify.mjs), edited in place as the meeting goes on: blue while it is coming up,
  * green while it is live, grey once it ended, amber when it was cancelled. The start time sits large at the right of
  * the header; under the title a coloured line says how long until it starts (or that it is live); then badges
- * (Teams, series, tentative, organizer), the organizer with their picture, the room, and the Join and Chat buttons.
+ * (Teams, series, tentative, organizer), the organizer with their picture, the attendees (pictures and names that
+ * flow and wrap on a phone, then "+N more"), the room, and the Join and Chat buttons.
  * `now` is when the card is drawn (for "in 5 min").
  */
 export function buildMeetingCard(meeting, { phase = 'soon', now = Date.now(), timeZone = 'Europe/Berlin', avatars = {}, profiles = null, fallbackText } = {}) {
@@ -1109,6 +1110,8 @@ export function buildMeetingCard(meeting, { phase = 'soon', now = Date.now(), ti
   // Teams puts its own name in the location of an online meeting: that says nothing the badge does not.
   const room = location && !/^microsoft teams/i.test(location) ? location : '';
   const series = /occurrence|exception|seriesmaster/i.test(str(meeting.eventType));
+  const guests = (meeting.attendees?.people || []).map((p) => str(p?.name)).filter(Boolean);
+  const more = Math.max(0, (Number(meeting.attendees?.total) || 0) - guests.length);
   const open = phase === 'soon' || phase === 'live';
   const buttons = [
     open && joinUrl ? { type: 'Action.OpenUrl', title: phase === 'live' ? '🎥 Join now' : '🎥 Join', url: joinUrl, style: 'positive' } : null,
@@ -1131,9 +1134,14 @@ export function buildMeetingCard(meeting, { phase = 'soon', now = Date.now(), ti
     ],
     facts: [
       organizer && !meeting.isOrganizer ? personFact('Organizer', organizer, [organizer], avatars, '', null, false, [], profiles) : null,
+      guests.length ? personFact('Attendees', guests.join(', '), guests, avatars, '', null, false, [], profiles) : null,
+      !guests.length && more ? ['Attendees', `👥 ${more}`] : null,
       room ? ['Where', `📍 ${room}`] : null,
     ].filter(Boolean),
-    extraItems: buttons.length ? [{ type: 'ActionSet', spacing: 'Medium', actions: buttons }] : [],
+    extraItems: [
+      guests.length && more ? textBlock(`👥 +${more} more`, { size: 'Small', isSubtle: true, spacing: 'Small' }) : null,
+      buttons.length ? { type: 'ActionSet', spacing: 'Medium', actions: buttons } : null,
+    ].filter(Boolean),
     fallbackText,
   });
   // The state line goes right under the subtitle, in the phase's colour.

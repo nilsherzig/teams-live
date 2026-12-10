@@ -3783,15 +3783,19 @@ export class MergeRequestWatcher {
       `📅 **${meeting.subject || '(No subject)'}** ${state}` +
       `\n\n🕒 ${from}${to ? ` – ${to}` : ''}` +
       (meeting.organizer?.name && !meeting.isOrganizer ? ` · 👤 ${meeting.organizer.name}` : '') +
+      (guests.length ? `\n\n👥 ${guests.map((p) => p.name).join(', ')}${meeting.attendees.total > guests.length ? ` +${meeting.attendees.total - guests.length} more` : ''}` : '') +
       (open && meeting.joinUrl ? `\n\n🎥 [Join](${meeting.joinUrl})` : '') +
       (chat ? `${open && meeting.joinUrl ? ' · ' : '\n\n'}💬 [Meeting chat](${chat})` : '');
     const organizer = meeting.isOrganizer ? '' : meeting.organizer?.name || '';
+    const guests = (meeting.attendees?.people || []).filter((p) => p?.name);
+    const people = [...(organizer ? [{ name: organizer, email: meeting.organizer?.email || undefined }] : []), ...guests.map((p) => ({ name: p.name, email: p.email || undefined }))];
     let avatars = {};
-    if (organizer && this.richMessages && this.avatarService && !this.suppressAvatars) {
-      avatars = await this.avatarService.avatarsFor([{ name: organizer, email: meeting.organizer?.email || undefined }]).catch(() => ({}));
-      if (!isImageDataUri(avatars[organizer])) avatars[organizer] = fallbackAvatar(organizer);
+    if (people.length && this.richMessages && this.avatarService && !this.suppressAvatars) {
+      avatars = await this.avatarService.avatarsFor(people).catch(() => ({}));
+      for (const p of people) if (!isImageDataUri(avatars[p.name])) avatars[p.name] = fallbackAvatar(p.name);
     }
-    const profiles = organizer ? this.cardProfiles({ owner: organizer }) : null;
+    const profiles = {};
+    for (const p of people) Object.assign(profiles, this.cardProfiles({ owner: p.name }));
     const message = this.richMessage(text, () => buildMeetingCard(meeting, { phase, now, timeZone, avatars, profiles, fallbackText: text }));
     if (messageId) {
       const r = await editOriginalMessage(conversationId, messageId, '', message);

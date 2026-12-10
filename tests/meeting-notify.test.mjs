@@ -18,12 +18,13 @@ const meeting = (id, startMs, minutes = 30, extra = {}) => ({
   ...extra,
 });
 
-function setup({ config = {}, calendar = [] } = {}) {
+function setup({ config = {}, calendar = [], fetchAttendees = null } = {}) {
   let now = T0;
   const sent = [];
   const edits = [];
   const n = new MeetingNotifier({
     config: { enable: true, ...config },
+    fetchAttendees,
     fetchMeetings: async () => {
       if (calendar instanceof Error) throw calendar;
       return calendar;
@@ -130,6 +131,45 @@ test('meeting card: phases, join and chat buttons', () => {
   assert.doesNotMatch(ended, /🎥 Join/);
   assert.match(ended, /Ended at 14:30/);
   assert.equal(buildMeetingCard(m, { phase: 'cancelled' }).body[0].style, 'warning');
+});
+
+test('attendees are read once at sending and kept through the edits', async () => {
+  let calls = 0;
+  const s = setup({
+    calendar: [meeting('a', T0)],
+    fetchAttendees: async (m, max) => {
+      calls++;
+      assert.equal(max, 8);
+      return { total: 12, people: [{ name: 'Bob Example' }, { name: 'Carol Example' }] };
+    },
+  });
+  s.at(T0 - 60_000);
+  await s.n.check();
+  s.at(T0 + 60_000);
+  await s.n.check();
+  assert.equal(calls, 1);
+  assert.equal(s.sent[0].meeting.attendees.total, 12);
+  assert.deepEqual(s.edits[0].meeting.attendees.people.map((p) => p.name), ['Bob Example', 'Carol Example']);
+});
+
+test('a failing attendee lookup still sends the reminder', async () => {
+  const s = setup({ calendar: [meeting('a', T0)], fetchAttendees: async () => { throw new Error('nope'); } });
+  s.at(T0 - 60_000);
+  await s.n.check();
+  assert.equal(s.sent.length, 1);
+  assert.equal(s.sent[0].meeting.attendees, null);
+});
+
+test('meeting card: attendees with "+N more", or a count alone', () => {
+  const m = meeting('a', T0, 30, { attendees: { total: 14, people: [{ name: 'Bob Example' }, { name: 'Carol Example' }] } });
+  const json = JSON.stringify(buildMeetingCard(m, { avatars: { 'Bob Example': 'data:image/png;base64,AAAA' } }));
+  assert.match(json, /Attendees/);
+  assert.match(json, /Carol Example/);
+  assert.match(json, /\+12 more/);
+  assert.match(json, /Layout\.Flow/, 'the people wrap on a phone');
+  const countOnly = JSON.stringify(buildMeetingCard({ ...m, attendees: { total: 5, people: [] } }));
+  assert.match(countOnly, /👥 5/);
+  assert.doesNotMatch(JSON.stringify(buildMeetingCard({ ...m, attendees: null })), /Attendees/);
 });
 
 test('cardDuration and teamsChatLink', () => {

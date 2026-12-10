@@ -10,6 +10,11 @@ OpsGenie integrations.
   `ln -s result/lib/teams-live/node_modules node_modules` in the synced checkout
   before `nix develop -c just test`. Remove an existing `node_modules` only
   when it is your own disposable worker copy.
+- Every Adaptive Card must be responsive: it has to read well on a phone as well as
+  on the desktop. Let text wrap, keep fixed widths to labels and pictures, flow
+  rows of people or badges (`Layout.Flow`) instead of squeezing them into
+  columns, and add worst cases (long titles, names and lists) for new cards to
+  `scripts/card-gallery.mjs`, which renders every card at phone widths.
 - Before changing workflows, check for reusable workflows or actions in
   [ci-workflows](https://github.com/pschmitt/ci-workflows) and preserve
   existing triggers, parameters, and check coverage.

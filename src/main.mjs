@@ -11,7 +11,7 @@ import { OpsGenieClient, humanizeRecipient } from './opsgenie.mjs';
 import { OpsGenieNotifier } from './opsgenie-notify.mjs';
 import { MeetingNotifier } from './meeting-notify.mjs';
 import { GitHubClient } from './github.mjs';
-import { getCalendarView } from './teams.mjs';
+import { getCalendarView, getThreadMembers, resolveProfiles } from './teams.mjs';
 import { HRWorksClient } from './hrworks.mjs';
 import { ScreenshotClient } from './screenshot.mjs';
 import { TrouterClient } from './trouter.mjs';
@@ -608,6 +608,26 @@ async function main() {
         const res = await getCalendarView({ startDate: start.toISOString(), endDate: end.toISOString(), limit: 50 });
         if (!res.ok) throw new Error(res.error?.message || 'calendar view failed');
         return res.value?.meetings || [];
+      },
+      // Who is invited: the members of the meeting chat, presenters first, without the bot account and the organizer.
+      fetchAttendees: async (meeting, max) => {
+        if (!meeting.threadId) return null;
+        const res = await getThreadMembers(meeting.threadId);
+        if (!res.ok) throw new Error(res.error?.message || 'thread members failed');
+        const self = String(watcher.selfMri || '').toLowerCase();
+        const rank = (m) => (/organizer/i.test(m.meetingRole) ? 0 : /presenter/i.test(m.meetingRole) ? 1 : 2);
+        const members = res.value.filter((m) => m.mri.startsWith('8:orgid:') && m.mri.toLowerCase() !== self).sort((a, b) => rank(a) - rank(b));
+        const head = members.slice(0, max + 1);
+        const prof = await resolveProfiles(head.map((m) => m.mri));
+        const profiles = prof.ok ? prof.value?.profiles : null;
+        const organizer = String(meeting.organizer?.email || '').toLowerCase();
+        const people = head
+          .map((m) => profiles?.get?.(m.mri))
+          .filter((p) => p?.displayName && !(organizer && String(p.email || '').toLowerCase() === organizer))
+          .slice(0, max)
+          .map((p) => ({ name: p.displayName, email: p.email || '' }));
+        // The organizer is a member of the chat too, unless that is the bot account itself.
+        return { total: Math.max(people.length, members.length - (meeting.isOrganizer ? 0 : 1)), people };
       },
       send: (conv, payload) => watcher.meetingNotice(conv, payload),
       edit: (conv, messageId, payload) => watcher.meetingNotice(conv, payload, { messageId }),

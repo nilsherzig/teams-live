@@ -275,13 +275,17 @@ meetings.reminders = {
   skip_tentative = false;      # also skip meetings answered "tentative"
   online_only = false;         # only Teams meetings
   live_updates = true;         # edit the card when the meeting starts, ends or is cancelled
+  attendees = true;            # show who else is invited (the members of the meeting chat)
+  max_attendees = 8;           # by name and picture; the rest as "+N more"
   interval_seconds = 60;
 };
 ```
 
 - The card shows the subject, the start time large in the header, day, time span and duration, a coloured line
   with how long until it starts, badges (Teams, series, tentative, your own meeting), the organizer with their
-  picture, the room, and **Join** and **Meeting chat** buttons.
+  picture, the attendees (presenters first, pictures and names that wrap on a phone, then "+N more"), the room,
+  and **Join** and **Meeting chat** buttons. The attendees are the members of the meeting's chat, read once when
+  the reminder is sent; a meeting without a Teams chat shows none.
 - With `live_updates` the card is edited in place: green and "Live now" when the meeting starts, grey once it ended
   (the Join button goes), amber when it disappears from the calendar before it started (cancelled).
 - Declined meetings never get a reminder; a meeting that started more than two minutes ago is not announced late.

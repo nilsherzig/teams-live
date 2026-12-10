@@ -96,13 +96,14 @@ const sampleMeeting = {
   threadId: '19:meeting_example@thread.v2',
   myResponse: 'Accepted',
   eventType: 'Occurrence',
+  attendees: { total: 23, people: ['Bob Example', 'Carol Example', 'Dave Example', 'Erin Example', 'Frank Example', 'Grace Example', 'Heidi Example', 'Ivan Example'].map((name) => ({ name })) },
 };
 const meetingFixture = (phase, overrides = {}, now = meetingNow) => () => {
   const meeting = { ...sampleMeeting, ...overrides };
-  const name = meeting.organizer.name;
+  const names = [meeting.organizer.name, ...(meeting.attendees?.people || []).map((p) => p.name)];
   return {
     markdown: `📅 **${meeting.subject}** (${phase})`,
-    card: buildMeetingCard(meeting, { phase, now, timeZone: 'Europe/Berlin', avatars: { [name]: fallbackAvatar(name) } }),
+    card: buildMeetingCard(meeting, { phase, now, timeZone: 'Europe/Berlin', avatars: Object.fromEntries(names.map((n) => [n, fallbackAvatar(n)])) }),
   };
 };
 const MEETING_KINDS = ['meeting-soon', 'meeting-live', 'meeting-ended', 'meeting-cancelled', 'meeting-room'];
@@ -119,6 +120,7 @@ const FIXTURES = {
     threadId: '',
     location: 'Building B, 3rd floor, Example room',
     organizer: { name: 'Bob Example', email: 'bob@example.com' },
+    attendees: { total: 3, people: [{ name: 'Carol Example' }, { name: 'Dave Example' }, { name: 'Erin Example' }] },
     eventType: 'Single',
   }),
   mr: () => ({

@@ -182,6 +182,7 @@ const demoMeeting = {
   threadId: '19:meeting_example@thread.v2',
   myResponse: 'Accepted',
   eventType: 'Occurrence',
+  attendees: { total: 23, people: ['Bob Example', 'Carol Example', 'Dave Example', 'Erin Example', 'Frank Example', LONG_NAME, 'Grace Example', 'Heidi Example'].map((name) => ({ name })) },
 };
 add('meeting-soon', buildMeetingCard(demoMeeting, { phase: 'soon', now: meetingAt - 5 * 60_000, avatars: AV }));
 add('meeting-live', buildMeetingCard(demoMeeting, { phase: 'live', now: meetingAt + 60_000, avatars: AV }));
