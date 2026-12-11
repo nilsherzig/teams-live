@@ -8,6 +8,8 @@ import { YouTrackClient } from './youtrack.mjs';
 import { routeIssueTrackers } from './issue-trackers.mjs';
 import { ConfluenceClient } from './confluence.mjs';
 import { OpsGenieClient, humanizeRecipient } from './opsgenie.mjs';
+import { AllQuietClient } from './allquiet.mjs';
+import { alertProviderRouter } from './alerts-provider.mjs';
 import { OpsGenieNotifier } from './opsgenie-notify.mjs';
 import { MeetingNotifier } from './meeting-notify.mjs';
 import { GitHubClient } from './github.mjs';
@@ -107,7 +109,7 @@ function dashboardSources({ jira: sharedJira, opsgenie: sharedOpsgenie, hrworks,
               }
               const key = keys?.[service];
               const r = await sharedOpsgenie.checkKey(key);
-              return r.ok ? { ok: true, text: 'OpsGenie accepts the key.' } : { ok: false, text: r.status === 401 || r.status === 403 ? `OpsGenie refused the key (HTTP ${r.status}).` : `OpsGenie answered HTTP ${r.status}.` };
+              return r.ok ? { ok: true, text: `${sharedOpsgenie.label} accepts the key.` } : { ok: false, text: r.status === 401 || r.status === 403 ? `${sharedOpsgenie.label} refused the key (HTTP ${r.status}).` : `${sharedOpsgenie.label} answered HTTP ${r.status}.` };
             } catch (err) {
               const status = err.status;
               const name = service === 'jira' ? 'Jira' : service === 'youtrack' ? 'YouTrack' : 'OpsGenie';
@@ -310,11 +312,19 @@ async function main() {
     onAuthError: (err) => handleAuthError('Confluence', err),
     onSuccess: () => handleServiceSuccess('Confluence'),
   });
-  const opsgenie = new OpsGenieClient({
+  const opsgenieClient = new OpsGenieClient({
     ...config.opsgenie,
     onAuthError: (err) => handleAuthError('OpsGenie', err),
     onSuccess: () => handleServiceSuccess('OpsGenie'),
   });
+  const allquietClient = new AllQuietClient({
+    ...config.allquiet,
+    onAuthError: (err) => handleAuthError('OpsGenie', err),
+    onSuccess: () => handleServiceSuccess('OpsGenie'),
+  });
+  // Alerts come from OpsGenie until the cutover day and from All Quiet after it (config `alerts`); the name `opsgenie`
+  // below stands for whichever is active.
+  const opsgenie = alertProviderRouter({ opsgenie: opsgenieClient, allquiet: allquietClient, ...config.alerts });
 
   const github = new GitHubClient(config.github);
 
@@ -545,8 +555,8 @@ async function main() {
                 jira: jira.baseUrl ? `${jira.baseUrl}/secure/ViewProfile.jspa?selectedTab=com.atlassian.pats.pats-plugin:jira-user-personal-access-tokens` : '',
                 // Only with a configured YouTrack: the settings show its row only when this link is set.
                 youtrack: youtrack.isConfigured() ? `${youtrack.baseUrl}/users/me?tab=account-security` : '',
-                opsgenie_oncall: config.opsgenie.on_call_key_url || 'https://support.atlassian.com/opsgenie/docs/api-key-management/',
-                opsgenie_support: config.opsgenie.support_key_url || 'https://support.atlassian.com/opsgenie/docs/api-key-management/',
+                opsgenie_oncall: opsgenie.active().provider === 'allquiet' ? config.allquiet.key_url || 'https://docs.allquiet.app/advanced/api' : config.opsgenie.on_call_key_url || 'https://support.atlassian.com/opsgenie/docs/api-key-management/',
+                opsgenie_support: opsgenie.active().provider === 'allquiet' ? config.allquiet.key_url || 'https://docs.allquiet.app/advanced/api' : config.opsgenie.support_key_url || 'https://support.atlassian.com/opsgenie/docs/api-key-management/',
               },
               sources: dashboardSources({ jira, opsgenie, hrworks, github }),
             }
@@ -587,14 +597,14 @@ async function main() {
     const dashBase = approveServer?.dashboard && apCfg?.base_url ? new URL(approveServer.dashPath, apCfg.base_url).href : '';
     const alertLink = (alert, action) =>
       dashBase && /^[A-Za-z0-9-]{1,80}$/.test(String(alert.id || '')) ? `${dashBase}#alerts?alert=${encodeURIComponent(alert.id)}&act=${action}` : '';
-    const scheduleUrl = `${opsgenie.webBaseUrl}/schedule/whoIsOnCall`;
+    const scheduleUrl = () => (opsgenie.provider === 'allquiet' ? `${opsgenie.webBaseUrl}/app` : `${opsgenie.webBaseUrl}/schedule/whoIsOnCall`);
     opsgenieNotifier = new OpsGenieNotifier({
       opsgenie,
       stateFile: config.gitlab?.state_dir ? path.join(config.gitlab.state_dir, 'opsgenie-notify.json') : null,
       alerts: notifyCfg.alerts,
       oncall: notifyCfg.oncall,
-      send: (conv, payload) => watcher.opsGenieNotice(conv, payload, { alertLink, scheduleUrl }),
-      edit: (conv, messageId, payload) => watcher.opsGenieNotice(conv, payload, { messageId, alertLink, scheduleUrl }),
+      send: (conv, payload) => watcher.opsGenieNotice(conv, payload, { alertLink, scheduleUrl: scheduleUrl() }),
+      edit: (conv, messageId, payload) => watcher.opsGenieNotice(conv, payload, { messageId, alertLink, scheduleUrl: scheduleUrl() }),
       log: (msg) => log(msg),
     });
     opsgenieNotifier.start();

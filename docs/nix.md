@@ -224,6 +224,34 @@ changes (or by one "still failing" message if it stays broken). Only the
 notifications are dampened, never the health status. The state is kept in
 `service-alerts.json` in the state directory.
 
+### Migrating to All Quiet
+
+All Quiet replaces OpsGenie on **2026-12-21** (midnight, Europe/Berlin). Everything that reads alerts (the
+dashboard, `/alerts`, `/oncall`, alert link previews, the notices) uses whichever backend is active; the switch
+happens by itself while the daemon runs.
+
+```nix
+allquiet = {
+  api_key = secret "allquiet/api-key";   # organization API key or personal access token
+  on_call_team_id = "<team uuid>";       # one team per queue (`GET /api/public/v1/team/search/list`)
+  support_team_id = "<team uuid>";
+  # edge_team_id, base_url (https://allquiet.app, or https://allquiet.eu), web_base_url, key_url
+};
+alerts = {
+  provider = "auto";        # auto: OpsGenie until the cutover, then All Quiet; or opsgenie / allquiet to force one
+  cutover = "2026-12-21";
+};
+```
+
+To try it before the day, set `alerts.provider = "allquiet"`. A backend that is not configured gives way to the
+other one. Incidents become alerts: Critical, Warning and Minor are P1, P3 and P5; Open and Resolved are open and
+closed; an incident is acknowledged once someone investigates it (`unattended` is false). Acknowledge sends the
+incident's own investigate intent, Close sends `Resolved`. Who is on call comes from the team's lowest escalation
+tier; upcoming shifts are derived by asking who is on call at later moments (All Quiet has no timeline
+endpoint), so they are approximate to 15 minutes and cached for half an hour. On the switch the notices record
+what is open in All Quiet first and announce nothing old. Dashboard visitors can bring their own token in the
+same Settings fields as the OpsGenie keys (the on-call field is used first).
+
 ### OpsGenie notices
 
 Two optional notices post OpsGenie events to a chat as cards (they need `teams.rich_messages`):

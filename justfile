@@ -19,6 +19,8 @@ check:
   node --check src/confluence.mjs
   node --check src/screenshot.mjs
   node --check src/opsgenie.mjs
+  node --check src/allquiet.mjs
+  node --check src/alerts-provider.mjs
   node --check src/opsgenie-notify.mjs
   node --check src/meeting-notify.mjs
   node --check src/snake.mjs

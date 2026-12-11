@@ -603,6 +603,23 @@ export function loadConfig(configPath) {
     },
   };
 
+  // All Quiet replaces OpsGenie (src/allquiet.mjs). `alerts.provider`: auto (OpsGenie until the cutover, then All Quiet),
+  // opsgenie or allquiet. One API key (organization key or personal access token) reads every team.
+  const allquiet = {
+    api_key: getString(fileConfig.allquiet?.api_key) || process.env.ALLQUIET_API_KEY || '',
+    on_call_team_id: getString(fileConfig.allquiet?.on_call_team_id) || process.env.ALLQUIET_ON_CALL_TEAM_ID || '',
+    support_team_id: getString(fileConfig.allquiet?.support_team_id) || process.env.ALLQUIET_SUPPORT_TEAM_ID || '',
+    edge_team_id: getString(fileConfig.allquiet?.edge_team_id) || process.env.ALLQUIET_EDGE_TEAM_ID || '',
+    base_url: (getString(fileConfig.allquiet?.base_url) || process.env.ALLQUIET_BASE_URL || 'https://allquiet.app').replace(/\/+$/, ''),
+    web_base_url: (getString(fileConfig.allquiet?.web_base_url) || process.env.ALLQUIET_WEB_BASE_URL || '').replace(/\/+$/, ''),
+    // Where a dashboard visitor creates their own token (Settings link).
+    key_url: getString(fileConfig.allquiet?.key_url) || process.env.ALLQUIET_KEY_URL || '',
+  };
+  const alerts = {
+    provider: ['auto', 'opsgenie', 'allquiet'].includes(getString(fileConfig.alerts?.provider)) ? getString(fileConfig.alerts.provider) : process.env.ALERTS_PROVIDER || 'auto',
+    cutover: getString(fileConfig.alerts?.cutover) || process.env.ALERTS_CUTOVER || '2026-12-21',
+  };
+
   // A reminder card in a chat before each meeting of the bot account's calendar (src/meeting-notify.mjs). Off by default.
   const mr = fileConfig.meetings?.reminders || {};
   const meetings = {
@@ -658,6 +675,8 @@ export function loadConfig(configPath) {
     youtrack,
     confluence,
     opsgenie,
+    allquiet,
+    alerts,
     meetings,
     home_assistant: homeAssistant,
     // Only an explicitly configured Home Assistant URL is a base for the TV webhooks, never the built-in default.

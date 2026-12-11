@@ -1,0 +1,310 @@
+import './test-guard.mjs';
+
+/**
+ * All Quiet (https://allquiet.app, public API v1) as the alerting backend that replaces OpsGenie. It answers the
+ * same questions as `OpsGenieClient` (src/opsgenie.mjs) with the same shapes, so the dashboard, the `/alerts`
+ * and `/oncall` commands, the alert links and the notices work unchanged: an incident is mapped to the alert
+ * shape (`{id, message, priority, status, acknowledged, owner, createdAt, url, queue, ...}`).
+ *
+ * Mapping:
+ * - A queue (On-Call, Support, EDGE) is an All Quiet team: `on_call_team_id`, `support_team_id`, `edge_team_id`.
+ *   One API key (an organization key or a personal access token) reads all of them.
+ * - Severity Critical / Warning / Minor is P1 / P3 / P5. Status Open / Resolved is open / closed.
+ * - Acknowledged is the incident's `unattended` flag turned around ("Investigate" attends it).
+ * - Who is on duty comes from `GET /on-call?TeamIds=` (the lowest escalation tier). All Quiet has no schedule
+ *   timeline endpoint, so upcoming shifts are found by asking who is on call at later moments and bisecting
+ *   where it changes (cached, see `fetchShifts`).
+ *
+ * The API documents no web URL for an incident and no enum for the acknowledge intent. The URL is
+ * `<web_base_url>/app/incidents/<id>` (check it once with a real incident), and the acknowledge intent is taken
+ * from the incident's own `allowedIntents` (the one that reads like Investigate / Acknowledge).
+ */
+
+const UA = 'teams-live/1.0';
+const SEVERITY_PRIORITY = { critical: 'P1', warning: 'P3', minor: 'P5' };
+const SHIFT_STEP_MS = 12 * 3600 * 1000;
+const SHIFT_PRECISION_MS = 15 * 60 * 1000;
+const SHIFT_CACHE_MS = 30 * 60 * 1000;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The latest of an incident's events (by modification time), where its current status and severity live. */
+function latestEvent(incident) {
+  const events = Array.isArray(incident.events) ? incident.events : [];
+  let best = null;
+  for (const e of events) {
+    const t = Date.parse(e?.modification?.timestamp || '') || 0;
+    if (!best || t >= best.t) best = { e, t };
+  }
+  return best?.e || null;
+}
+
+/** An All Quiet incident as the alert the rest of the bot knows. */
+export function incidentToAlert(incident, { queue = '', url = '' } = {}) {
+  const last = latestEvent(incident);
+  const status = String(last?.status || 'Open').toLowerCase() === 'resolved' ? 'closed' : 'open';
+  const severity = String(last?.severity || '').toLowerCase();
+  const attrs = Array.isArray(incident.attributes) ? incident.attributes : [];
+  const details = Object.fromEntries(attrs.filter((a) => a?.name && !a.isImage && a.value != null).map((a) => [String(a.name), String(a.value)]));
+  const owner = (incident.onCallUsers || last?.onCallUsers || []).map((u) => u?.displayName || u?.email).filter(Boolean)[0] || '';
+  const snoozedUntil = incident.snoozed?.snoozedUntil;
+  const description = String(last?.message || '').trim();
+  return {
+    id: String(incident.id || ''),
+    message: String(incident.title || ''),
+    priority: SEVERITY_PRIORITY[severity] || 'P3',
+    status,
+    acknowledged: status === 'open' && incident.unattended === false,
+    snoozed: Boolean(snoozedUntil && Date.parse(snoozedUntil) > Date.now()),
+    owner,
+    source: String(incident.integration?.displayName || ''),
+    tags: (incident.teams || []).map((t) => t?.displayName).filter(Boolean),
+    description,
+    details,
+    createdAt: incident.createdAt || '',
+    updatedAt: incident.lastUpdatedAt || '',
+    allowedIntents: Array.isArray(incident.allowedIntents) ? incident.allowedIntents.map(String) : [],
+    provider: 'allquiet',
+    providerLabel: 'All Quiet',
+    queue,
+    url,
+  };
+}
+
+export class AllQuietClient {
+  constructor({
+    api_key = '',
+    on_call_team_id = '',
+    support_team_id = '',
+    edge_team_id = '',
+    base_url = 'https://allquiet.app',
+    web_base_url = '',
+    onAuthError = null,
+    onSuccess = null,
+  } = {}) {
+    this.label = 'All Quiet';
+    this.provider = 'allquiet';
+    this.apiKey = api_key || '';
+    this.baseUrl = (base_url || 'https://allquiet.app').replace(/\/+$/, '');
+    this.webBaseUrl = (web_base_url || this.baseUrl).replace(/\/+$/, '');
+    this.teamIds = { 'On-Call': on_call_team_id, Support: support_team_id, EDGE: edge_team_id };
+    // The same names the notices and the dashboard use for OpsGenie: a queue's "key" is set when the queue has a team.
+    this.onCallKey = on_call_team_id ? this.apiKey : '';
+    this.supportKey = support_team_id ? this.apiKey : '';
+    this.edgeKey = edge_team_id ? this.apiKey : '';
+    this.onCallScheduleId = on_call_team_id;
+    this.supportScheduleId = support_team_id;
+    this.onAuthError = onAuthError;
+    this.onSuccess = onSuccess;
+    this.shiftCache = new Map();
+  }
+
+  isConfigured() {
+    return Boolean(this.apiKey && (this.teamIds['On-Call'] || this.teamIds.Support || this.teamIds.EDGE));
+  }
+
+  /** This client with a visitor's own token (one for All Quiet: the on-call field, else the support one), for one request. */
+  as({ onCall = '', support = '' } = {}) {
+    const token = String(onCall || support || '');
+    if (!token) return this;
+    const own = Object.create(this);
+    Object.assign(own, { apiKey: token, personalKey: true, onAuthError: null, onSuccess: null });
+    return own;
+  }
+
+  headers(key = this.apiKey) {
+    return { 'X-Api-Key': key, Accept: 'application/json', 'User-Agent': UA };
+  }
+
+  async request(path, { key = this.apiKey, method = 'GET', body = null, timeout = 15_000, retry = false } = {}) {
+    const run = () =>
+      fetch(`${this.baseUrl}/api/public/v1${path}`, {
+        method,
+        headers: body ? { ...this.headers(key), 'Content-Type': 'application/json' } : this.headers(key),
+        body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(timeout),
+      });
+    let res;
+    try {
+      res = await run();
+    } catch (err) {
+      if (!retry) throw err;
+      await new Promise((r) => setTimeout(r, 1000));
+      res = await run();
+    }
+    return res;
+  }
+
+  async fail(res, what) {
+    const text = await res.text().catch(() => '');
+    const msg = `All Quiet ${what} HTTP ${res.status}: ${text || res.statusText}`;
+    if (res.status === 401 || res.status === 403) this.onAuthError?.(msg);
+    return new Error(msg);
+  }
+
+  /** Whether All Quiet accepts an API key or token: `{ok, status}`. */
+  async checkKey(key) {
+    if (!key) return { ok: false, status: 0 };
+    const res = await this.request('/auth/me', { key, timeout: 10_000 });
+    return { ok: res.ok, status: res.status };
+  }
+
+  alertKeys() {
+    return this.apiKey ? [this.apiKey] : [];
+  }
+
+  alertUrl(alert) {
+    return `${this.webBaseUrl}/app/incidents/${alert.id || alert.tinyId}`;
+  }
+
+  /** All Quiet incident links in text (`https://allquiet.app/app/incidents/<uuid>`, also on the EU host). */
+  findAlertLinks(text, { allowQuotes = false } = {}) {
+    const results = [];
+    if (!text) return results;
+    const searched = allowQuotes
+      ? text
+      : text
+          .replace(/<blockquote[\s\S]*?<\/blockquote>/gi, '')
+          .replace(/<div[^>]*itemtype="http:\/\/schema\.skype\.com\/Reply"[\s\S]*?<\/div>/gi, '');
+    const seen = new Set();
+    for (const match of searched.matchAll(/https?:\/\/[^\s"'<>]+/gi)) {
+      try {
+        const parsed = new URL(match[0].replace(/[.,;:!?)>]+$/, ''));
+        if (!/(^|\.)allquiet\.(app|eu)$/i.test(parsed.hostname)) continue;
+        const m = parsed.pathname.match(/\/incidents?\/([0-9a-f-]{36})(?:\/|$)/i);
+        if (m && UUID.test(m[1]) && !seen.has(m[1])) {
+          seen.add(m[1]);
+          results.push({ id: m[1], url: `${this.webBaseUrl}/app/incidents/${m[1]}` });
+        }
+      } catch {
+        // Not a valid URL
+      }
+    }
+    return results;
+  }
+
+  async getAlert(identifier) {
+    if (!identifier) throw new Error('Alert identifier is required');
+    if (!this.apiKey) throw new Error('All Quiet is not configured (missing API key)');
+    const res = await this.request(`/incident/search/${encodeURIComponent(identifier)}`, { timeout: 10_000 });
+    if (!res.ok) throw await this.fail(res, 'incident');
+    this.onSuccess?.('All Quiet');
+    const incident = await res.json();
+    return incidentToAlert(incident, { url: this.alertUrl(incident) });
+  }
+
+  /**
+   * Acknowledges ("Investigate") or closes ("Resolve") an incident: `action` is 'acknowledge' or 'close', `user`
+   * and `note` name who asked (the note, as the intent's message). Answers `{status: 'done'|'failed', text}`.
+   */
+  async alertAction(identifier, action, { user = '', note = '' } = {}) {
+    if (!identifier || !['acknowledge', 'close'].includes(action)) throw new Error('invalid alert action');
+    if (!this.apiKey) throw new Error('All Quiet is not configured (missing API key)');
+    let intent = 'Resolved';
+    if (action === 'acknowledge') {
+      const current = await this.getAlert(identifier).catch(() => null);
+      intent = current?.allowedIntents?.find((i) => /investigat|acknowledg/i.test(i)) || 'Investigating';
+    }
+    const message = [note, user ? `by ${user} (teams-live dashboard)` : 'teams-live dashboard'].filter(Boolean).join(' ').slice(0, 1900);
+    const res = await this.request(`/incident/${encodeURIComponent(identifier)}`, {
+      method: 'PATCH',
+      body: { operations: { appendIntent: { intent, message } } },
+      timeout: 10_000,
+    });
+    if (res.ok) return { status: 'done', text: '' };
+    const detail = await res.text().catch(() => '');
+    return { status: 'failed', text: `All Quiet answered HTTP ${res.status}${res.status === 400 && detail ? `: ${detail.slice(0, 160)}` : ''}` };
+  }
+
+  /** The open incidents of one queue's team, newest first. */
+  async fetchQueueAlerts(key, queueName) {
+    const teamId = this.teamIds[queueName];
+    if (!key || !teamId) return [];
+    const alerts = [];
+    for (let offset = 0; offset < 500; offset += 100) {
+      const q = new URLSearchParams({ Statuses: 'Open', TeamIds: teamId, Limit: '100', Offset: String(offset), SortBy: 'createdAt', Asc: 'false' });
+      const res = await this.request(`/incident/search/list?${q}`, { key, retry: true });
+      if (!res.ok) throw await this.fail(res, 'incidents');
+      const data = await res.json();
+      for (const incident of data.incidents || []) alerts.push(incidentToAlert(incident, { queue: queueName, url: this.alertUrl(incident) }));
+      if (!data.hasMore) break;
+    }
+    this.onSuccess?.('All Quiet');
+    return alerts;
+  }
+
+  /** Who is on call for a team, as addresses (display names for people without one), at `at` (default now). */
+  async fetchOnDuty(key, teamId, { at = null } = {}) {
+    if (!key || !teamId) return [];
+    const q = new URLSearchParams({ TeamIds: teamId });
+    if (at) q.set('Timestamp', new Date(at).toISOString());
+    const res = await this.request(`/on-call?${q}`, { key, timeout: 10_000, retry: true });
+    if (!res.ok) throw await this.fail(res, 'on-call');
+    this.onSuccess?.('All Quiet');
+    const memberships = (await res.json()).memberships || [];
+    // The people of the lowest escalation tier answer first.
+    const tier = (m) => Math.min(...(m.availabilities || []).map((a) => Number(a.tier)).filter(Number.isFinite), Infinity);
+    const first = Math.min(...memberships.map(tier), Infinity);
+    const people = memberships.filter((m) => tier(m) === first || first === Infinity).map((m) => m.user?.email || m.user?.displayName).filter(Boolean);
+    return [...new Set(people)];
+  }
+
+  /**
+   * The shifts of a team for the next `weeks` (at most 4: All Quiet has no timeline endpoint): who is on call is
+   * asked every twelve hours, and each change is narrowed to 15 minutes by bisection. Adjacent moments of the
+   * same person are merged. Cached for half an hour per team. Shape as `OpsGenieClient.fetchShifts`.
+   */
+  async fetchShifts(key, teamId, { weeks = 4 } = {}) {
+    if (!key || !teamId) return [];
+    const cacheKey = `${teamId}:${key.slice(-6)}`;
+    const hit = this.shiftCache.get(cacheKey);
+    if (hit && Date.now() - hit.at < SHIFT_CACHE_MS) return hit.shifts;
+    const who = async (t) => (await this.fetchOnDuty(key, teamId, { at: t })).sort().join('|');
+    const start = Date.now();
+    const end = start + Math.min(weeks, 4) * 7 * 24 * 3600 * 1000;
+    const samples = [];
+    for (let t = start; t <= end; t += SHIFT_STEP_MS) samples.push(t);
+    const names = [];
+    for (let i = 0; i < samples.length; i += 8) names.push(...(await Promise.all(samples.slice(i, i + 8).map(who))));
+    const bisect = async (lo, hi, loWho) => {
+      while (hi - lo > SHIFT_PRECISION_MS) {
+        const mid = lo + Math.floor((hi - lo) / 2);
+        if ((await who(mid)) === loWho) lo = mid;
+        else hi = mid;
+      }
+      return hi;
+    };
+    const periods = [];
+    let from = start;
+    for (let i = 1; i < samples.length; i++) {
+      if (names[i] === names[i - 1]) continue;
+      const change = await bisect(samples[i - 1], samples[i], names[i - 1]);
+      for (const person of names[i - 1].split('|').filter(Boolean)) periods.push({ start: new Date(from).toISOString(), end: new Date(change).toISOString(), recipient: person });
+      from = change;
+    }
+    for (const person of names.at(-1).split('|').filter(Boolean)) periods.push({ start: new Date(from).toISOString(), end: new Date(end).toISOString(), recipient: person });
+    this.shiftCache.set(cacheKey, { at: Date.now(), shifts: periods });
+    return periods;
+  }
+
+  async getAllOpenAlerts() {
+    const [onCallRes, supportRes, onCallDutyRes, supportDutyRes, onCallShiftsRes, supportShiftsRes] = await Promise.allSettled([
+      this.fetchQueueAlerts(this.onCallKey, 'On-Call'),
+      this.fetchQueueAlerts(this.supportKey, 'Support'),
+      this.fetchOnDuty(this.onCallKey, this.onCallScheduleId),
+      this.fetchOnDuty(this.supportKey, this.supportScheduleId),
+      this.fetchShifts(this.onCallKey, this.onCallScheduleId),
+      this.fetchShifts(this.supportKey, this.supportScheduleId),
+    ]);
+    const ok = (r, otherwise) => (r.status === 'fulfilled' ? r.value : otherwise);
+    return {
+      onCallAlerts: ok(onCallRes, []),
+      supportAlerts: ok(supportRes, []),
+      onCallDuty: ok(onCallDutyRes, []),
+      supportDuty: ok(supportDutyRes, []),
+      onCallShifts: ok(onCallShiftsRes, null),
+      supportShifts: ok(supportShiftsRes, null),
+      onCallError: onCallRes.status === 'rejected' ? onCallRes.reason.message : null,
+      supportError: supportRes.status === 'rejected' ? supportRes.reason.message : null,
+    };
+  }
+}

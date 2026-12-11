@@ -31,6 +31,8 @@ export class OpsGenieClient {
     onAuthError = null,
     onSuccess = null,
   } = {}) {
+    this.label = 'OpsGenie';
+    this.provider = 'opsgenie';
     this.onCallKey = on_call_key;
     this.supportKey = support_key;
     this.edgeKey = edge_key;
@@ -265,6 +267,8 @@ export class OpsGenieClient {
     return (data.data || []).map((alert) => ({
       ...alert,
       queue: queueName,
+      provider: 'opsgenie',
+      providerLabel: 'OpsGenie',
       url: this.alertUrl(alert),
     }));
   }

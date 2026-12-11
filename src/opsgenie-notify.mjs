@@ -74,7 +74,7 @@ export class OpsGenieNotifier {
     if (!this.stateFile) return empty;
     try {
       const s = JSON.parse(fs.readFileSync(this.stateFile, 'utf8'));
-      return { alerts: s.alerts && typeof s.alerts === 'object' ? s.alerts : null, duty: s.duty && typeof s.duty === 'object' ? s.duty : {} };
+      return { alerts: s.alerts && typeof s.alerts === 'object' ? s.alerts : null, duty: s.duty && typeof s.duty === 'object' ? s.duty : {}, provider: s.provider || 'opsgenie' };
     } catch {
       return empty;
     }
@@ -142,7 +142,17 @@ export class OpsGenieNotifier {
     }
   }
 
+  /** A change of backend (OpsGenie to All Quiet) starts afresh: the recorded ids belong to the other system. */
+  syncProvider() {
+    const provider = this.opsgenie.provider || 'opsgenie';
+    if (this.state.provider === provider) return;
+    if (this.state.provider) this.log(`Alert notices: the alerting backend is now ${provider}, recording what is open there first`);
+    this.state = { alerts: null, duty: {}, provider };
+    this.save();
+  }
+
   async checkAlerts() {
+    this.syncProvider();
     const queues = this.alertQueues();
     const results = await Promise.allSettled(queues.map((q) => this.opsgenie.fetchQueueAlerts(q.key, q.label)));
     const open = new Map();
@@ -232,6 +242,7 @@ export class OpsGenieNotifier {
   }
 
   async checkOnCall() {
+    this.syncProvider();
     let dirty = false;
     for (const s of this.schedules()) {
       let recipients;
